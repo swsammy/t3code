@@ -761,7 +761,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
               name,
               (params ?? {}) as Record<string, unknown>,
               signal,
-            );
+            ).catch((error) => {
+              // The server may have committed the link before the response was lost.
+              if (linkChanges.has(name)) refreshId++;
+              throw error;
+            });
             if (name === "pull_request_read" || linkChanges.has(name)) {
               // A local refresh failure must not turn a completed link into a retry.
               await refreshCheckTools(name, result, signal).catch(() => undefined);

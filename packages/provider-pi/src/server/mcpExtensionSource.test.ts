@@ -4,7 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { t3CodeOrchestrationSections } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -259,6 +259,31 @@ describe("Pi MCP tool results", () => {
     action = "ci_logs";
     await bridge.handlers.get("before_agent_start")!(event, ctx);
     assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
+  });
+
+  it("refreshes after a lost link response without replaying the link", async () => {
+    const tools = ["link_pull_request"];
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => tools,
+      get result() {
+        tools.push("ci_logs");
+        throw new Error("Response lost");
+      },
+    });
+    const ctx = { ui: { notify: assert.fail } };
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, ctx);
+    await expect(bridge.callModelTool("mcp__t3-code__link_pull_request", {})).rejects.toThrow(
+      "Response lost",
+    );
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
+    assert.lengthOf(
+      bridge.requests.filter((request) => request.method === "tools/call"),
+      1,
+    );
   });
 
   it("retries a missing catalog after unlink on the next turn and stops once refreshed", async () => {
