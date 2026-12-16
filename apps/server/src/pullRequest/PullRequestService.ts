@@ -1480,23 +1480,23 @@ const make = Effect.gen(function* () {
   )(function* (projectId, links) {
     const { supported } = yield* listWorkspaceProjects({ projectId });
     const hosts = new Map<string, { logs: boolean; rerun: boolean }>();
-    const add = ({ host, api }: SupportedProject) => {
-      hosts.set(host.toLowerCase(), {
+    const add = ({ host, api }: SupportedProject, alias?: string) => {
+      const actions = {
         logs: api.getCheckLogs !== undefined,
         rerun: api.rerunChecks !== undefined,
-      });
+      };
+      hosts.set(host.toLowerCase(), actions);
+      if (alias !== undefined) hosts.set(alias, actions);
     };
     for (const project of supported) add(project);
-    // Stacks can link many PRs on the same external forge. Resolve it only once.
-    const seen = new Set(hosts.keys());
+    // Azure may need a specific checkout. A missing repository says nothing about the next one.
     for (const link of links) {
       const host = link.host?.toLowerCase();
-      if (!host || seen.has(host)) continue;
-      seen.add(host);
+      if (!host || hosts.has(host)) continue;
       const project = yield* requireProject({ ...link, projectId }).pipe(
         Effect.catchTags({ PullRequestUnavailableError: () => Effect.undefined }),
       );
-      if (project !== undefined) add(project);
+      if (project !== undefined) add(project, host);
     }
     return hosts;
   });

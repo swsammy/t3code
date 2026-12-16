@@ -896,6 +896,42 @@ it.effect(
     }),
 );
 
+it.effect("resolves later repositories on a linked host and retains its legacy alias", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "root", title: "root", workspaceRoot: "/root" }),
+        project({
+          id: "web",
+          title: "web",
+          workspaceRoot: "/web",
+          repository: "org/project/_git/web",
+          provider: "azure-devops",
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(
+          SourceControlProviderKind.make("azure-devops"),
+          keyedByCanonicalKey,
+        ),
+      ],
+    });
+    const valid = { host: "dev.azure.com", repository: "org/project/_git/web", number: 1 };
+    const missing = { ...valid, repository: "other/project/_git/web" };
+    const alias = {
+      ...valid,
+      host: "org.visualstudio.com",
+      repository: "DefaultCollection/project/_git/web",
+    };
+    for (const links of [[missing, valid], [valid, missing], [alias]]) {
+      const hosts = yield* service.forgeCapabilities("root" as ProjectId, links);
+      assert.isTrue(hosts.has(valid.host));
+      assert.isTrue(hosts.has(links[0]!.host));
+    }
+  }),
+);
+
 it.effect("resolves CI support per linked forge and names the unsupported target at dispatch", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
