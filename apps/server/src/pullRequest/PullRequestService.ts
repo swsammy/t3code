@@ -1355,10 +1355,12 @@ const make = Effect.gen(function* () {
     };
   });
 
+  // A settled host without a provider returns no project. An unresolved link stays retryable.
+  type ProjectLookup = Effect.Effect<SupportedProject | undefined, PullRequestError>;
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const resolveProject = (ref: PullRequestRef): ProjectLookup =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
+      Effect.flatMap(({ supported }): ProjectLookup => {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
@@ -1387,7 +1389,7 @@ const make = Effect.gen(function* () {
         return listWorkspaceProjects(
           sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
         ).pipe(
-          Effect.flatMap(({ supported }) => {
+          Effect.flatMap(({ supported, unimplemented, pendingHosts }) => {
             const onHost = supported.filter((candidate) => candidate.host === host);
             const route =
               supported.find(
@@ -1445,6 +1447,8 @@ const make = Effect.gen(function* () {
                       : { reason: "repository-without-project", repository },
                   );
                 }
+                if (!pendingHosts.has(host) && (unimplemented.has(host) || owner !== undefined))
+                  return undefined;
                 return yield* new PullRequestUnavailableError({ reason: "provider-unsupported" });
               });
             }
@@ -1463,6 +1467,14 @@ const make = Effect.gen(function* () {
           }),
         );
       }),
+    );
+
+  const requireProject = (ref: PullRequestRef) =>
+    resolveProject(ref).pipe(
+      Effect.filterOrFail(
+        (project) => project !== undefined,
+        () => new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+      ),
     );
 
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
@@ -1504,11 +1516,10 @@ const make = Effect.gen(function* () {
     for (const link of links) {
       const host = link.host?.toLowerCase();
       if (!host || hosts.get(host) !== undefined) continue;
-      const project = yield* requireProject({ ...link, projectId }).pipe(
+      const project = yield* resolveProject({ ...link, projectId }).pipe(
         Effect.catchTags({
           PullRequestUnavailableError: (error) => {
-            if (error.reason === "provider-unsupported" && !unimplemented.has(host))
-              hosts.set(host, undefined);
+            if (error.reason === "provider-unsupported") hosts.set(host, undefined);
             return Effect.undefined;
           },
         }),

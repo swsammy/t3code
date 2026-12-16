@@ -242,7 +242,8 @@ describe("Pi MCP tool results", () => {
     const bridge = await loadMcpBridge({
       modern: true,
       activatesOnRegistration: true,
-      listTools: () => ["watch_pull_request", action],
+      listTools: () => ["watch_pull_request", "pull_request_read", action],
+      result: { structuredContent: { checks: { tools: ["ci_logs"] } } },
       allowsTool: (name) => {
         if (action === "ci_rerun" && name === "mcp__t3-code__ci_rerun")
           throw new Error("Registration failed");
@@ -257,7 +258,7 @@ describe("Pi MCP tool results", () => {
     assert.isUndefined(result.isError);
     assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
     action = "ci_logs";
-    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    await bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
     assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
   });
 

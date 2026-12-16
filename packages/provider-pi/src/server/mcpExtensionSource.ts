@@ -794,7 +794,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const isCheckTool = (tool: McpTool) => tool.name === "ci_logs" || tool.name === "ci_rerun";
   const refreshCheckTools = async (name?: string, result?: JsonValue, signal?: AbortSignal) => {
     const current = catalog.filter(isCheckTool);
-    if (name === "pull_request_read") {
+    if (name === "pull_request_read" && appliedRefreshId === refreshId) {
       const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
       const actions = read?.structuredContent?.checks?.tools;
       if (!Array.isArray(actions) ||
