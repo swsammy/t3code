@@ -384,10 +384,9 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
-export type ForgeCapabilities = ReadonlyMap<
-  string,
-  { readonly logs: boolean; readonly rerun: boolean }
->;
+type CheckActions = { readonly logs: boolean; readonly rerun: boolean };
+// An unknown self-hosted forge can be a transient discovery failure.
+export type ForgeCapabilities = ReadonlyMap<string, CheckActions | undefined>;
 
 export interface SupportedProject {
   readonly cursorKey: string;
@@ -1479,7 +1478,7 @@ const make = Effect.gen(function* () {
     "PullRequestService.forgeCapabilities",
   )(function* (projectId, links) {
     const { supported } = yield* listWorkspaceProjects({ projectId });
-    const hosts = new Map<string, { logs: boolean; rerun: boolean }>();
+    const hosts = new Map<string, CheckActions | undefined>();
     const add = ({ host, api }: SupportedProject, alias?: string) => {
       const actions = {
         logs: api.getCheckLogs !== undefined,
@@ -1492,9 +1491,14 @@ const make = Effect.gen(function* () {
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
     for (const link of links) {
       const host = link.host?.toLowerCase();
-      if (!host || hosts.has(host)) continue;
+      if (!host || hosts.get(host) !== undefined) continue;
       const project = yield* requireProject({ ...link, projectId }).pipe(
-        Effect.catchTags({ PullRequestUnavailableError: () => Effect.undefined }),
+        Effect.catchTags({
+          PullRequestUnavailableError: (error) => {
+            if (error.reason === "provider-unsupported") hosts.set(host, undefined);
+            return Effect.undefined;
+          },
+        }),
       );
       if (project !== undefined) add(project, host);
     }

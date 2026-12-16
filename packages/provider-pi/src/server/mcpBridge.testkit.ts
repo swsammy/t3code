@@ -57,6 +57,7 @@ export async function loadMcpBridge(
     readonly modern?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly result?: unknown;
+    readonly listTools?: () => ReadonlyArray<string>;
     readonly toolSearchAvailable?: boolean;
     readonly toolSearchDisabled?: boolean;
     // Pi activates direct and model-only tools when they are registered.
@@ -133,7 +134,11 @@ export async function loadMcpBridge(
       requests.push(request);
       const result =
         request.method === "tools/list"
-          ? { tools: catalog }
+          ? {
+              tools:
+                options.listTools?.().map((name) => ({ name, inputSchema: { type: "object" } })) ??
+                catalog,
+            }
           : request.method === "tools/call"
             ? (options.result ?? { content: [{ type: "text", text: "browser snapshot" }] })
             : {};

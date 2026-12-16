@@ -185,6 +185,28 @@ describe("Pi image media types", () => {
 });
 
 describe("Pi MCP tool results", () => {
+  it("adds CI tools discovered by a linked PR read without reloading the extension", async () => {
+    let lists = 0;
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => (++lists === 1 ? ["pull_request_read"] : ["pull_request_read", "ci_logs"]),
+      result: { structuredContent: { checks: { tools: ["ci_logs"] } } },
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { ui: { notify: assert.fail } },
+    );
+    const logs = "mcp__t3-code__ci_logs";
+    assert.notInclude(bridge.callableTools(), logs);
+    for (let i = 0; i < 2; i++) {
+      await bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
+    }
+    assert.include(bridge.callableTools(), logs);
+    assert.isUndefined((await bridge.callModelTool(logs, { number: 212 })).isError);
+    assert.equal(lists, 2);
+  });
+
   it("returns mixed screenshot blocks and typed script output without repeating structured text", async () => {
     const content = [
       { type: "text", text: "Browser screenshot" },

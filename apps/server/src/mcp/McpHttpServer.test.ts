@@ -1470,23 +1470,33 @@ it.effect(
       Effect.gen(function* () {
         const registryContext = yield* Layer.build(layerSessionRegistry);
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
+        let partialLookups = 0;
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
-            projectId === "project-unknown"
-              ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
-              : Effect.succeed(
-                  projectId === "project-noForgeToken"
-                    ? new Map<string, { logs: boolean; rerun: boolean }>()
-                    : new Map([
-                        [
-                          "forge.example",
-                          {
-                            logs: projectId !== "project-noCi",
-                            rerun: projectId !== "project-noCi" && projectId !== "project-logsOnly",
-                          },
-                        ],
-                      ]),
-                ),
+            projectId === "project-partial"
+              ? Effect.sync(() => {
+                  partialLookups++;
+                  return new Map([
+                    ["forge.example", { logs: false, rerun: false }],
+                    ["unknown.example", undefined],
+                  ]);
+                })
+              : projectId === "project-unknown"
+                ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
+                : Effect.succeed(
+                    projectId === "project-noForgeToken"
+                      ? new Map<string, { logs: boolean; rerun: boolean }>()
+                      : new Map([
+                          [
+                            "forge.example",
+                            {
+                              logs: projectId !== "project-noCi",
+                              rerun:
+                                projectId !== "project-noCi" && projectId !== "project-logsOnly",
+                            },
+                          ],
+                        ]),
+                  ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1504,6 +1514,7 @@ it.effect(
           });
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
+        const partial = yield* issueFor("partial", false);
         const unknown = yield* issueFor("unknown", false);
         const noCi = yield* issueFor("noCi", false);
         const logsOnly = yield* issueFor("logsOnly", false);
@@ -1572,6 +1583,10 @@ it.effect(
         expect(yield* listedTools(unknown)).toEqual(
           expect.arrayContaining(["ci_logs", "ci_rerun"]),
         );
+        expect(yield* listedTools(partial)).toEqual(
+          expect.arrayContaining(["ci_logs", "ci_rerun"]),
+        );
+        expect(partialLookups).toBeGreaterThan(1);
         const noCiTools = yield* listedTools(noCi);
         expect(noCiTools).toContain("pull_request_read");
         expect(noCiTools.filter((name) => name.startsWith("ci_"))).toEqual([]);

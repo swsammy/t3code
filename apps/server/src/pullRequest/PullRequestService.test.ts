@@ -960,7 +960,12 @@ it.effect("resolves CI support per linked forge and names the unsupported target
       repository: "acme/web",
       number: 1,
     };
-    const hosts = yield* service.forgeCapabilities(ref.projectId, [ref]);
+    const hosts = yield* service.forgeCapabilities(ref.projectId, [
+      ref,
+      { ...ref, host: "undiscovered.example.test" },
+    ]);
+    assert.isTrue(hosts.has("undiscovered.example.test"));
+    assert.isUndefined(hosts.get("undiscovered.example.test"));
     assert.deepStrictEqual(hosts.get("github.com"), { logs: true, rerun: true });
     assert.deepStrictEqual(hosts.get(ref.host), { logs: false, rerun: false });
     const logs = yield* Effect.flip(service.checkLogs({ ...ref, tailLines: 50 }));

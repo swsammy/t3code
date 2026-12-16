@@ -399,7 +399,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     {
       capacity: 1_000,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) && exit.value !== undefined ? Duration.minutes(1) : Duration.zero,
+        Exit.isSuccess(exit) &&
+        exit.value !== undefined &&
+        !Array.from(exit.value.values()).includes(undefined)
+          ? Duration.minutes(1)
+          : Duration.zero,
     },
   );
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (

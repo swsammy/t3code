@@ -724,13 +724,13 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
-  const registerTools = () => {
+  const registerTools = (tools = catalog) => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
     // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
     const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
-    readOnlyMcpTools.clear();
-    for (const tool of catalog) {
+    if (tools === catalog) readOnlyMcpTools.clear();
+    for (const tool of tools) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = \`\${prefix}\${name}\`;
@@ -761,6 +761,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
               (params ?? {}) as Record<string, unknown>,
               signal,
             );
+            if (name === "pull_request_read") await discoverCheckTools(result, signal);
             const content = mcpModelContent(result);
             if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
               content.push({ type: "text", text: "MCP tool t3-code/" + name + " returned an error" });
@@ -775,6 +776,21 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         });
       }
     }
+  };
+
+  // Pi keeps the initial catalog. A linked PR can introduce a new forge mid-session.
+  const discoverCheckTools = async (result: JsonValue | undefined, signal?: AbortSignal) => {
+    const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
+    const actions = read?.structuredContent?.checks?.tools;
+    const missing = (name: unknown) =>
+      (name === "ci_logs" || name === "ci_rerun") && !catalog.some((tool) => tool.name === name);
+    if (!Array.isArray(actions) || !actions.some(missing)) return;
+    const timeout = AbortSignal.timeout(3000);
+    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => []);
+    const added = latest.filter((tool) => missing(tool.name));
+    if (added.length === 0) return;
+    registerTools(added);
+    catalog = [...catalog, ...added];
   };
 
   const ensureStarted = () => {

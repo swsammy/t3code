@@ -299,7 +299,8 @@ const hasCheckTool = (action: "logs" | "rerun") => (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
-    scope?.forge === undefined || Array.from(scope.forge.values()).some((host) => host[action])
+    scope?.forge === undefined ||
+    Array.from(scope.forge.values()).some((host) => host === undefined || host[action])
   );
 };
 
