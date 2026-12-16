@@ -208,6 +208,53 @@ describe("Pi MCP tool results", () => {
     assert.equal(lists, 2);
   });
 
+  it.each([true, false])(
+    "withdraws only CI tools missing from the thread catalog (modern=%s)",
+    async (modern) => {
+      const tools = [
+        "pull_request_read",
+        "link_pull_request",
+        "unlink_pull_requests",
+        "unlink_pull_request",
+      ];
+      const actions: string[] = [];
+      let available = ["ci_logs", "ci_rerun"];
+      const bridge = await loadMcpBridge({
+        modern,
+        toolSearchAvailable: modern,
+        activatesOnRegistration: true,
+        listTools: () => [...tools, ...available],
+        result: { structuredContent: { checks: { tools: actions } } },
+      });
+      await bridge.handlers.get("session_start")!(
+        { systemPrompt: "" },
+        { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+      );
+      const logs = "mcp__t3-code__ci_logs";
+      const rerun = "mcp__t3-code__ci_rerun";
+      const read = () => bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
+      await read();
+      assert.include(bridge.declaredTools(), logs);
+      available = ["ci_logs"];
+      await bridge.callModelTool("mcp__t3-code__unlink_pull_requests", {});
+      assert.notInclude(bridge.callableTools(), rerun);
+      assert.include(bridge.declaredTools(), logs);
+      available = [];
+      await bridge.callModelTool("mcp__t3-code__unlink_pull_request", {});
+      assert.notInclude(bridge.declaredTools(), logs);
+      assert.notInclude(bridge.callableTools(), logs);
+      assert.isTrue((await bridge.callModelTool("mcp__t3_code__ci_logs", {})).isError);
+      available = ["ci_logs"];
+      actions.push("ci_logs");
+      await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
+      assert.include(bridge.declaredTools(), logs);
+      actions.pop();
+      available = [];
+      await read();
+      assert.notInclude(bridge.callableTools(), logs);
+    },
+  );
+
   it("returns mixed screenshot blocks and typed script output without repeating structured text", async () => {
     const content = [
       { type: "text", text: "Browser screenshot" },

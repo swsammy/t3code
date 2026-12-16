@@ -724,7 +724,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
-  const registerTools = (tools = catalog) => {
+  const registerTools = (tools = catalog, hidden = false) => {
     // Preserve public names for saved loadouts and tool selectors. The alias,
     // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
     // model-only keeps it out of codemode; it hides its own declaration.
@@ -734,9 +734,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = \`\${prefix}\${name}\`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (!hidden && tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        else readOnlyMcpTools.delete(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        const exposure = hidden ? "hidden" : isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -761,7 +762,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
               (params ?? {}) as Record<string, unknown>,
               signal,
             );
-            if (name === "pull_request_read") await discoverCheckTools(result, signal);
+            if (name === "pull_request_read" || linkChanges.has(name)) {
+              await refreshCheckTools(name, result, signal);
+            }
             const content = mcpModelContent(result);
             if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
               content.push({ type: "text", text: "MCP tool t3-code/" + name + " returned an error" });
@@ -778,19 +781,41 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   };
 
-  // Pi keeps the initial catalog. A linked PR can introduce a new forge mid-session.
-  const discoverCheckTools = async (result: JsonValue | undefined, signal?: AbortSignal) => {
-    const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
-    const actions = read?.structuredContent?.checks?.tools;
-    const missing = (name: unknown) =>
-      (name === "ci_logs" || name === "ci_rerun") && !catalog.some((tool) => tool.name === name);
-    if (!Array.isArray(actions) || !actions.some(missing)) return;
+  // A PR reports only its own actions. Only the thread catalog can withdraw a tool.
+  const linkChanges = new Set(["link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
+  let refreshId = 0;
+  const isCheckTool = (tool: McpTool) => tool.name === "ci_logs" || tool.name === "ci_rerun";
+  const refreshCheckTools = async (name: string, result: JsonValue | undefined, signal?: AbortSignal) => {
+    const current = catalog.filter(isCheckTool);
+    if (name === "pull_request_read") {
+      const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
+      const actions = read?.structuredContent?.checks?.tools;
+      if (!Array.isArray(actions) ||
+        (current.length === actions.length && current.every((tool) => actions.includes(tool.name)))) return;
+    }
+    const id = ++refreshId;
     const timeout = AbortSignal.timeout(3000);
-    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => []);
-    const added = latest.filter((tool) => missing(tool.name));
-    if (added.length === 0) return;
+    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
+    if (!latest?.length || id !== refreshId) return;
+    const next = latest.filter(isCheckTool);
+    const added = next.filter((tool) => !current.some((old) => old.name === tool.name));
+    const removed = current.filter((tool) => !next.some((item) => item.name === tool.name));
+    if (!added.length && !removed.length) return;
+    catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
+    // Pi has no unregisterTool. Hidden exposure also removes deferred tools from search.
+    if (supportsExposure) registerTools(removed, true);
     registerTools(added);
-    catalog = [...catalog, ...added];
+    if (removed.length || !supportsExposure) {
+      const active = pi.getActiveTools().filter((name) => !removed.some((tool) =>
+        name === "mcp__t3-code__" + tool.name || name === ALIAS_PREFIX + tool.name));
+      if (!supportsExposure) {
+        for (const tool of added) {
+          const publicName = "mcp__t3-code__" + tool.name;
+          if (!active.includes(publicName)) active.push(publicName);
+        }
+      }
+      pi.setActiveTools(active);
+    }
     reconcileDiscovery();
   };
 
