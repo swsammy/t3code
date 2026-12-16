@@ -813,17 +813,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout, true);
     if (!latest?.length || id !== refreshId) return;
     const next = latest.filter(isRefreshedTool);
-    const added = partial ? next : next.filter((tool) => !current.some((old) => old.name === tool.name));
+    const added = next.filter((tool) => !current.some((old) => old.name === tool.name));
     const removed = (partial ?? current).filter((tool) => !next.some((item) => item.name === tool.name));
-    if (!added.length && !removed.length) {
+    if (!partial && !added.length && !removed.length) {
       appliedRefreshId = id;
       return;
     }
-    // If registration throws midway, repair every affected name on the next refresh.
+    // A retry repairs registrations, but only newly available tools should become active.
+    const register = partial ? next : added;
     partial = [...removed, ...next];
     // Pi has no unregisterTool. Hidden exposure also removes deferred tools from search.
     if (supportsExposure) registerTools(removed, true);
-    registerTools(added);
+    registerTools(register);
     if (removed.length && supportsExposure) {
       const active = pi.getActiveTools().filter((name) => !removed.some((tool) =>
         name === "mcp__t3-code__" + tool.name || name === ALIAS_PREFIX + tool.name));
