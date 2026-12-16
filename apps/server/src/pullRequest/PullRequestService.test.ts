@@ -977,7 +977,13 @@ it.effect(
 
 it.effect("resolves later repositories on a linked host and retains its legacy alias", () =>
   Effect.gen(function* () {
+    let lookups = 0;
     const service = yield* makeService({
+      resolveRepositoryIdentity: () =>
+        Effect.sync(() => {
+          lookups++;
+          return null;
+        }),
       projects: [
         project({ id: "root", title: "root", workspaceRoot: "/root" }),
         project({
@@ -1003,6 +1009,12 @@ it.effect("resolves later repositories on a linked host and retains its legacy a
       host: "org.visualstudio.com",
       repository: "DefaultCollection/project/_git/web",
     };
+    const root = "root" as ProjectId;
+    yield* service.forgeCapabilities(root, [missing]);
+    const single = lookups;
+    lookups = 0;
+    yield* service.forgeCapabilities(root, [missing, { ...missing, number: 2 }], missing);
+    assert.strictEqual(lookups, single);
     for (const links of [[missing, valid], [valid, missing], [alias]]) {
       const hosts = yield* service.forgeCapabilities("root" as ProjectId, links);
       assert.isTrue(hosts.has(valid.host));

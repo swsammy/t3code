@@ -1541,9 +1541,13 @@ const make = Effect.gen(function* () {
       else if (!hosts.has(host)) hosts.set(host, { logs: false, rerun: false, listOnly: true });
     }
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
+    const attempted = new Set<string>();
     for (const link of branch ? [branch, ...links] : links) {
       const host = link.host?.toLowerCase();
       if (!host || !selectable(host) || hosts.get(host) !== undefined) continue;
+      const key = listCursorKey(host, link.repository.trim());
+      if (attempted.has(key)) continue;
+      attempted.add(key);
       const project = yield* resolveProject({ ...link, projectId }).pipe(
         Effect.catchTags({
           PullRequestUnavailableError: (error) => {
