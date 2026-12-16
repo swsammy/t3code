@@ -287,6 +287,33 @@ describe("Pi MCP tool results", () => {
     );
   });
 
+  it.each([true, false])(
+    "adds PR discovery with CI after linking and withdraws both (modern %s)",
+    async (modern) => {
+      const tools = ["link_pull_request", "unlink_pull_request"];
+      const bridge = await loadMcpBridge({
+        modern,
+        activatesOnRegistration: true,
+        listTools: () => tools.slice(),
+      });
+      await bridge.handlers.get("session_start")!(
+        { systemPrompt: "" },
+        { ui: { notify: assert.fail } },
+      );
+      const read = "mcp__t3-code__pull_request_read";
+      assert.notInclude(bridge.callableTools(), read);
+      tools.push("pull_request_read", "pull_request_list", "ci_logs");
+      await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
+      assert.include(bridge.callableTools(), read);
+      assert.isUndefined((await bridge.callModelTool(read, { number: 212 })).isError);
+      assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
+      tools.splice(2);
+      await bridge.callModelTool("mcp__t3-code__unlink_pull_request", {});
+      assert.notInclude(bridge.callableTools(), read);
+      assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
+    },
+  );
+
   it("rechecks provisional actions, automatic links, and PR creation", async () => {
     const tools = ["link_pull_request", "pull_request_create"];
     let actions = ["ci_logs", "ci_rerun"];

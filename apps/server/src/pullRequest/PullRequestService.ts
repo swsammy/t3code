@@ -385,7 +385,7 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
-type CheckActions = { readonly logs: boolean; readonly rerun: boolean };
+type CheckActions = { readonly logs: boolean; readonly rerun: boolean; readonly listOnly?: true };
 // An unknown self-hosted forge can be a transient discovery failure.
 export type ForgeCapabilities = ReadonlyMap<string, CheckActions | undefined>;
 
@@ -1535,8 +1535,10 @@ const make = Effect.gen(function* () {
         hosts.set(host.toLowerCase(), undefined);
     }
     for (const project of supported) {
-      if (selectable(project.host.toLowerCase()) || project.project === workspace.projects[0])
-        add(project);
+      const host = project.host.toLowerCase();
+      // A remote alias can resolve to a different web host for the root checkout.
+      if (selectable(host) || project.project === workspace.projects[0]) add(project);
+      else if (!hosts.has(host)) hosts.set(host, { logs: false, rerun: false, listOnly: true });
     }
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
     for (const link of branch ? [branch, ...links] : links) {

@@ -293,6 +293,15 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope?.forge === undefined || Array.from(scope.forge.values()).some((host) => !host?.listOnly)
+  );
+};
+
+// Project listing spans tracked checkouts even when a number cannot address their hosts.
+export const canListPullRequests = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge === undefined || scope.forge.size > 0;
 };
 

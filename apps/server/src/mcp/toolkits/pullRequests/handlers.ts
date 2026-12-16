@@ -863,7 +863,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const host = ref.host?.toLowerCase();
     const forge =
-      host !== undefined && scope.forge && !scope.forge.has(host) && scope.refreshForge
+      host !== undefined &&
+      scope.forge &&
+      (!scope.forge.has(host) || scope.forge.get(host)?.listOnly) &&
+      scope.refreshForge
         ? yield* scope.refreshForge()
         : scope.forge;
     const support = host === undefined ? undefined : forge?.get(host);

@@ -82,6 +82,7 @@ import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
   MCP_CI_CATALOG_HEADER,
+  MCP_CI_CATALOG_TOOLS,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
@@ -1976,8 +1977,7 @@ const layerDeferredListing = McpServer.visibility(
       if (method !== "tools/list") return true;
       if (
         headers[MCP_CI_CATALOG_HEADER] === "1" &&
-        target !== "ci_logs" &&
-        target !== "ci_rerun" &&
+        !MCP_CI_CATALOG_TOOLS.includes(target) &&
         target !== "link_pull_request"
       )
         return false;

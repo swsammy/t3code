@@ -241,6 +241,37 @@ function makeService(input: Parameters<typeof makePullRequestServiceHarness>[0])
   return makePullRequestServiceHarness(input).pipe(Effect.map((harness) => harness.service));
 }
 
+it.effect("retains project listing for a tracked forge outside the numbered selector", () =>
+  Effect.gen(function* () {
+    const tracked = project({
+      id: "tracked",
+      title: "web",
+      workspaceRoot: "/ws/web",
+      repository: "acme/web",
+    });
+    const root = project({
+      id: "root",
+      title: "workspace",
+      workspaceRoot: "/ws",
+      repository: "acme/root",
+      provider: "gitlab",
+      host: "gitlab.com",
+    });
+    const service = yield* makeService({
+      projects: [{ ...root, trackedFolders: [{ name: "web", path: "/ws/web", discovered: true }] }],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getCheckLogs: () => Effect.succeed([]),
+        }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(cwd === "/ws/web" ? tracked.repositoryIdentity! : null),
+    });
+    const hosts = yield* service.forgeCapabilities(root.id, []);
+    assert.deepStrictEqual(hosts.get("github.com"), { logs: false, rerun: false, listOnly: true });
+  }),
+);
+
 it.effect(
   "lists and reads pull requests of every repository a multi-repository project tracks",
   () =>

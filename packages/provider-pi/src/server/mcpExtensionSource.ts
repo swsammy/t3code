@@ -4,7 +4,10 @@ import {
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { MCP_CI_CATALOG_HEADER } from "@t3tools/provider-core/server/mcpSession";
+import {
+  MCP_CI_CATALOG_HEADER,
+  MCP_CI_CATALOG_TOOLS,
+} from "@t3tools/provider-core/server/mcpSession";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
@@ -793,20 +796,23 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   let refreshId = 0;
   let appliedRefreshId = 0;
   let partial: ReadonlyArray<McpTool> | undefined;
+  const refreshedNames = new Set<string>(${JSON.stringify(MCP_CI_CATALOG_TOOLS)});
+  const isRefreshedTool = (tool: McpTool) => refreshedNames.has(tool.name);
   const isCheckTool = (tool: McpTool) => tool.name === "ci_logs" || tool.name === "ci_rerun";
   const refreshCheckTools = async (name?: string, result?: JsonValue, signal?: AbortSignal) => {
-    const current = catalog.filter(isCheckTool);
+    const current = catalog.filter(isRefreshedTool);
     if (name === "pull_request_read" && appliedRefreshId === refreshId) {
       const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
       const actions = read?.structuredContent?.checks?.tools;
+      const checks = current.filter(isCheckTool);
       if (!Array.isArray(actions) ||
-        (current.length === actions.length && current.every((tool) => actions.includes(tool.name)))) return;
+        (checks.length === actions.length && checks.every((tool) => actions.includes(tool.name)))) return;
     }
     const id = ++refreshId;
     const timeout = AbortSignal.timeout(3000);
     const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout, true);
     if (!latest?.length || id !== refreshId) return;
-    const next = latest.filter(isCheckTool);
+    const next = latest.filter(isRefreshedTool);
     const added = partial ? next : next.filter((tool) => !current.some((old) => old.name === tool.name));
     const removed = (partial ?? current).filter((tool) => !next.some((item) => item.name === tool.name));
     if (!added.length && !removed.length) {
@@ -824,7 +830,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       pi.setActiveTools(active);
     }
     const previous = catalog;
-    catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
+    catalog = [...catalog.filter((tool) => !isRefreshedTool(tool)), ...next];
     try {
       reconcileDiscovery(undefined, added);
       partial = undefined;
@@ -861,7 +867,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       // Older Pi restores registered tools from the transcript, including withdrawn actions.
       const active = pi.getActiveTools();
       const kept = active.filter((name) =>
-        (name !== "mcp__t3-code__ci_logs" && name !== "mcp__t3-code__ci_rerun") ||
+        !Array.from(refreshedNames).some((tool) => name === "mcp__t3-code__" + tool) ||
         catalog.some((tool) => "mcp__t3-code__" + tool.name === name));
       for (const tool of activate) {
         const name = "mcp__t3-code__" + tool.name;
@@ -923,7 +929,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Tree navigation restores its saved loadout after session_start.
-  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx, catalog.filter(isCheckTool)));
+  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx, catalog.filter(isRefreshedTool)));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
     reconcileDiscovery(ctx);

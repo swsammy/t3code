@@ -1474,41 +1474,47 @@ it.effect(
         let slowLookups = 0;
         const slowStarted = yield* Deferred.make<void>();
         const supportContext = yield* Layer.build(
-          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) =>
-            projectId === "project-slow"
-              ? Effect.gen(function* () {
-                  slowLookups++;
-                  if (slowLookups === 1) {
-                    yield* Deferred.succeed(slowStarted, undefined);
-                    yield* Effect.sleep("6 seconds");
-                  }
-                  return new Map([["forge.example", { logs: false, rerun: false }]]);
-                })
-              : projectId === "project-partial"
-                ? Effect.sync(() => {
-                    partialLookups++;
-                    return new Map([
-                      ["forge.example", { logs: false, rerun: false }],
-                      ["unknown.example", undefined],
-                    ]);
-                  })
-                : projectId === "project-unknown"
-                  ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
-                  : Effect.succeed(
-                      projectId === "project-noForgeToken"
-                        ? new Map<string, { logs: boolean; rerun: boolean }>()
-                        : new Map([
-                            [
-                              "forge.example",
-                              {
-                                logs: projectId !== "project-noCi" || links.length > 0,
-                                rerun:
-                                  projectId !== "project-noCi" && projectId !== "project-logsOnly",
-                              },
-                            ],
-                          ]),
-                    ),
-          ),
+          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) => {
+            if (projectId === "project-listOnly")
+              return Effect.succeed(
+                new Map([
+                  ["tracked.example", { logs: false, rerun: false, listOnly: true as const }],
+                ]),
+              );
+            if (projectId === "project-slow")
+              return Effect.gen(function* () {
+                slowLookups++;
+                if (slowLookups === 1) {
+                  yield* Deferred.succeed(slowStarted, undefined);
+                  yield* Effect.sleep("6 seconds");
+                }
+                return new Map([["forge.example", { logs: false, rerun: false }]]);
+              });
+            if (projectId === "project-partial")
+              return Effect.sync(() => {
+                partialLookups++;
+                return new Map([
+                  ["forge.example", { logs: false, rerun: false }],
+                  ["unknown.example", undefined],
+                ]);
+              });
+            if (projectId === "project-unknown")
+              return Effect.fail(
+                new PullRequestUnavailableError({ reason: "provider-unsupported" }),
+              );
+            if (projectId === "project-noForgeToken") return Effect.succeed(new Map());
+            return Effect.succeed(
+              new Map([
+                [
+                  "forge.example",
+                  {
+                    logs: projectId !== "project-noCi" || links.length > 0,
+                    rerun: projectId !== "project-noCi" && projectId !== "project-logsOnly",
+                  },
+                ],
+              ]),
+            );
+          }),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
         const issueFor = (name: string, subagent: boolean) =>
@@ -1525,6 +1531,7 @@ it.effect(
           });
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
+        const listOnly = yield* issueFor("listOnly", false);
         const slow = yield* issueFor("slow", false);
         const partial = yield* issueFor("partial", false);
         const unknown = yield* issueFor("unknown", false);
@@ -1572,11 +1579,19 @@ it.effect(
             return body.result.tools.map((tool) => tool.name);
           });
 
+        expect((yield* listedTools(listOnly, true)).sort()).toEqual([
+          "link_pull_request",
+          "pull_request_list",
+        ]);
         const firstList = yield* listedTools(slow, true).pipe(Effect.forkChild);
         yield* Deferred.await(slowStarted);
         yield* TestClock.adjust("6 seconds");
         yield* Fiber.join(firstList);
-        expect(yield* listedTools(slow, true)).toEqual(["link_pull_request"]);
+        expect((yield* listedTools(slow, true)).sort()).toEqual([
+          "link_pull_request",
+          "pull_request_list",
+          "pull_request_read",
+        ]);
         expect(slowLookups).toBe(1);
         const parentTools = yield* listedTools(parentToken);
         const childTools = yield* listedTools(childToken);
@@ -1615,7 +1630,11 @@ it.effect(
         expect((yield* listedTools(logsOnly)).filter((name) => name.startsWith("ci_"))).toEqual([
           "ci_logs",
         ]);
-        expect(yield* listedTools(noCi, true)).toEqual(["link_pull_request"]);
+        expect((yield* listedTools(noCi, true)).sort()).toEqual([
+          "link_pull_request",
+          "pull_request_list",
+          "pull_request_read",
+        ]);
         const tid = ThreadId.make("thread-noCi");
         yield* eventSink.write({
           events: [
@@ -1645,7 +1664,12 @@ it.effect(
             },
           ],
         });
-        expect((yield* listedTools(noCi, true)).sort()).toEqual(["ci_logs", "link_pull_request"]);
+        expect((yield* listedTools(noCi, true)).sort()).toEqual([
+          "ci_logs",
+          "link_pull_request",
+          "pull_request_list",
+          "pull_request_read",
+        ]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),

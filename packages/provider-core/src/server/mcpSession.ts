@@ -18,6 +18,12 @@ export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
 /** Refresh thread CI actions without transferring the entire Pi catalog. */
 export const MCP_CI_CATALOG_HEADER = "t3-ci-catalog";
+export const MCP_CI_CATALOG_TOOLS: readonly string[] = [
+  "pull_request_read",
+  "pull_request_list",
+  "ci_logs",
+  "ci_rerun",
+];
 export const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"] as const;
 export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
