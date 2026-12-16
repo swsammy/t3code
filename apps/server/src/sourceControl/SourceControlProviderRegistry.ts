@@ -40,9 +40,13 @@ export interface SourceControlProviderRegistration {
   readonly discovery: SourceControlProviderDiscoverySpec;
 }
 
+type ResolvedContext = SourceControlProvider.SourceControlProviderContext & {
+  readonly discoveryPending?: true;
+};
+
 export interface SourceControlProviderHandle {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
-  readonly context: SourceControlProvider.SourceControlProviderContext | null;
+  readonly context: ResolvedContext | null;
 }
 
 export class SourceControlProviderRegistry extends Context.Service<
@@ -297,7 +301,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
-  ): Effect.Effect<SourceControlProvider.SourceControlProviderContext | null> =>
+  ): Effect.Effect<ResolvedContext | null> =>
     context === null || context.provider.kind !== "unknown"
       ? Effect.succeed(context)
       : Cache.get(
@@ -312,7 +316,12 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
                 ),
               ),
           ),
-        ).pipe(Effect.map(({ provider }) => (provider ? { ...context, provider } : context)));
+        ).pipe(
+          Effect.map(({ provider, settled }) => {
+            if (provider) return { ...context, provider };
+            return settled ? context : { ...context, discoveryPending: true as const };
+          }),
+        );
 
   const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
     function* (cwd: string) {
@@ -346,7 +355,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   const providerContextCache = yield* Cache.makeWith<
     string,
-    SourceControlProvider.SourceControlProviderContext | null,
+    ResolvedContext | null,
     SourceControlProviderError
   >(detectProviderContext, {
     capacity: PROVIDER_DETECTION_CACHE_CAPACITY,

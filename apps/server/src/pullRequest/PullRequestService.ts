@@ -411,6 +411,7 @@ interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly supported: ReadonlyArray<SupportedProject>;
+  readonly pendingHosts: ReadonlySet<string>;
   readonly unimplemented: ReadonlyMap<
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
@@ -939,7 +940,9 @@ const make = Effect.gen(function* () {
     projects: ReadonlyArray<OrchestrationProjectShell>,
     filter: Pick<PullRequestListInput, "projectId" | "host">,
   ) {
+    const pendingHosts = new Set<string>();
     type Candidate = {
+      readonly host: string;
       readonly project: OrchestrationProjectShell;
       readonly context: SourceControlProviderContext;
     };
@@ -973,6 +976,7 @@ const make = Effect.gen(function* () {
       const recognized = sourceControlDefinitions.recognizeRemote(remoteUrl);
       if (recognized === null) continue;
       const candidate = {
+        host,
         project,
         context: {
           provider:
@@ -997,13 +1001,16 @@ const make = Effect.gen(function* () {
       readonly context: SourceControlProviderContext;
     }) => sourceControlProviders.resolveHandle(input).pipe(Effect.map((handle) => handle.context));
     type RemoteHost = { readonly kind: SourceControlProviderKind; readonly host: string | null };
-    const resolveCandidate = ({ project, context }: Candidate) =>
+    const resolveCandidate = ({ host, project, context }: Candidate) =>
       (context.provider.kind === "unknown"
         ? resolveContext({ cwd: project.workspaceRoot, context }).pipe(
-            Effect.map((resolved) =>
-              resolved === null || resolved.provider.kind === "unknown"
-                ? null
-                : { context: resolved, discovered: true },
+            Effect.map(
+              (resolved): { context: SourceControlProviderContext; discovered: boolean } | null => {
+                if (resolved?.discoveryPending) pendingHosts.add(host);
+                return resolved === null || resolved.provider.kind === "unknown"
+                  ? null
+                  : { context: resolved, discovered: true };
+              },
             ),
           )
         : Effect.succeed({ context, discovered: false })
@@ -1047,12 +1054,13 @@ const make = Effect.gen(function* () {
       return fallback;
     });
 
-    return yield* Effect.forEach(
+    const remoteHosts = yield* Effect.forEach(
       candidatesByKey,
       ([key, candidates]) =>
         resolveKey(candidates).pipe(Effect.map((resolved) => [key, resolved] as const)),
       { concurrency: REPOSITORY_CONCURRENCY },
     ).pipe(Effect.map((resolved) => new Map(resolved)));
+    return { remoteHosts, pendingHosts };
   });
 
   const listWorkspaceProjects = (
@@ -1201,7 +1209,7 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
       { concurrency: REPOSITORY_CONCURRENCY },
     )).flat();
-    const remoteHosts = yield* resolveRemoteHosts(expanded, filter);
+    const { remoteHosts, pendingHosts } = yield* resolveRemoteHosts(expanded, filter);
     const supported: SupportedProject[] = [];
     const unimplemented = new Map<
       string,
@@ -1337,6 +1345,7 @@ const make = Effect.gen(function* () {
     }
     return {
       projects: expanded,
+      pendingHosts,
       supported,
       unimplemented,
       viewerRoots,
@@ -1477,7 +1486,7 @@ const make = Effect.gen(function* () {
   const forgeCapabilities: PullRequestService["Service"]["forgeCapabilities"] = Effect.fn(
     "PullRequestService.forgeCapabilities",
   )(function* (projectId, links) {
-    const { supported, unimplemented } = yield* listWorkspaceProjects({ projectId });
+    const { supported, unimplemented, pendingHosts } = yield* listWorkspaceProjects({ projectId });
     const hosts = new Map<string, CheckActions | undefined>();
     const add = ({ host, api }: SupportedProject, alias?: string) => {
       const actions = {
@@ -1488,7 +1497,7 @@ const make = Effect.gen(function* () {
       if (alias !== undefined) hosts.set(alias, actions);
     };
     for (const [host, { kind }] of unimplemented) {
-      if (kind === "unknown") hosts.set(host.toLowerCase(), undefined);
+      if (kind === "unknown" && pendingHosts.has(host)) hosts.set(host.toLowerCase(), undefined);
     }
     for (const project of supported) add(project);
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
@@ -1498,7 +1507,8 @@ const make = Effect.gen(function* () {
       const project = yield* requireProject({ ...link, projectId }).pipe(
         Effect.catchTags({
           PullRequestUnavailableError: (error) => {
-            if (error.reason === "provider-unsupported") hosts.set(host, undefined);
+            if (error.reason === "provider-unsupported" && !unimplemented.has(host))
+              hosts.set(host, undefined);
             return Effect.undefined;
           },
         }),

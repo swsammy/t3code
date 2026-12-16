@@ -323,28 +323,52 @@ it.effect(
     }),
 );
 
-it.effect(
-  "keeps an undiscovered project host retryable without advertising known unsupported providers",
-  () =>
-    Effect.gen(function* () {
-      const service = yield* makeService({
-        projects: ["unknown", "gitlab"].map((kind) =>
-          project({
-            id: kind,
-            title: kind,
-            workspaceRoot: "/" + kind,
-            repository: "team/project",
-            provider: SourceControlProviderKind.make(kind),
-            host: kind + ".example.test",
-          }),
-        ),
-        providers: [],
-      });
-      const hosts = yield* service.forgeCapabilities("unknown" as ProjectId, []);
-      assert.isTrue(hosts.has("unknown.example.test"));
-      assert.isUndefined(hosts.get("unknown.example.test"));
-      assert.strictEqual((yield* service.forgeCapabilities("gitlab" as ProjectId, [])).size, 0);
-    }),
+it.effect("retries unanswered project discovery but hides settled and unsupported hosts", () =>
+  Effect.gen(function* () {
+    let probes = 0;
+    const service = yield* makeService({
+      projects: ["unknown", "gitlab"].map((kind) =>
+        project({
+          id: kind,
+          title: kind,
+          workspaceRoot: "/" + kind,
+          repository: "team/project",
+          provider: kind,
+          host: kind + ".example.test",
+        }),
+      ),
+      providers: [],
+      sourceControlRegistrations: [
+        {
+          kind: SourceControlProviderKind.make("github"),
+          provider: fakeSourceControlProvider("github"),
+          discovery: {
+            type: "managed-cli",
+            kind: SourceControlProviderKind.make("github"),
+            label: "GitHub",
+            installHint: "Install gh.",
+            probe: () => Effect.die("unused"),
+            refineUnknownRemote: () =>
+              ++probes === 1 ? Effect.fail(requestFailed) : Effect.succeed(null),
+          },
+        },
+      ],
+    });
+    const id = "unknown" as ProjectId;
+    const hosts = yield* service.forgeCapabilities(id, []);
+    assert.isTrue(hosts.has("unknown.example.test"));
+    assert.isUndefined(hosts.get("unknown.example.test"));
+    assert.strictEqual((yield* service.forgeCapabilities(id, [])).size, 0);
+    const link = {
+      projectId: id,
+      host: "unknown.example.test",
+      repository: "team/project",
+      number: 1,
+    };
+    assert.strictEqual((yield* service.forgeCapabilities(id, [link])).size, 0);
+    assert.strictEqual((yield* service.forgeCapabilities("gitlab" as ProjectId, [])).size, 0);
+    assert.strictEqual(probes, 2);
+  }),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
