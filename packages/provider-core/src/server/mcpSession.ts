@@ -16,11 +16,16 @@ import type * as Effect from "effect/Effect";
 export const MCP_TOOL_EXPOSURE_HEADER = "t3-tool-exposure";
 /** Sent on Codex's direct-only MCP registration so `tools/list` returns only its direct pair. */
 export const MCP_DIRECT_TOOLS_HEADER = "t3-direct-tools";
-/** Refresh thread CI actions without transferring the entire Pi catalog. */
+/** Refresh forge-dependent PR and CI tools without transferring the entire Pi catalog. */
 export const MCP_CI_CATALOG_HEADER = "t3-ci-catalog";
 export const MCP_CI_CATALOG_TOOLS: readonly string[] = [
   "pull_request_read",
   "pull_request_list",
+  "pull_request_create",
+  "pull_request_update",
+  "pull_request_respond",
+  "pull_request_review",
+  "pull_request_merge",
   "ci_logs",
   "ci_rerun",
 ];

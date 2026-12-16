@@ -302,13 +302,23 @@ describe("Pi MCP tool results", () => {
       );
       const read = "mcp__t3-code__pull_request_read";
       assert.notInclude(bridge.callableTools(), read);
-      tools.push("pull_request_read", "pull_request_list", "ci_logs");
+      const mutations = [
+        "pull_request_create",
+        "pull_request_update",
+        "pull_request_respond",
+        "pull_request_review",
+        "pull_request_merge",
+      ];
+      tools.push("pull_request_read", "pull_request_list", "ci_logs", ...mutations);
       await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
+      for (const name of mutations) assert.include(bridge.callableTools(), "mcp__t3-code__" + name);
       assert.include(bridge.callableTools(), read);
       assert.isUndefined((await bridge.callModelTool(read, { number: 212 })).isError);
       assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
       tools.splice(2);
       await bridge.callModelTool("mcp__t3-code__unlink_pull_request", {});
+      for (const name of mutations)
+        assert.notInclude(bridge.callableTools(), "mcp__t3-code__" + name);
       assert.notInclude(bridge.callableTools(), read);
       assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
     },

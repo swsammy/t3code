@@ -1587,11 +1587,17 @@ it.effect(
         yield* Deferred.await(slowStarted);
         yield* TestClock.adjust("6 seconds");
         yield* Fiber.join(firstList);
-        expect((yield* listedTools(slow, true)).sort()).toEqual([
+        const prTools = [
           "link_pull_request",
+          "pull_request_create",
           "pull_request_list",
+          "pull_request_merge",
           "pull_request_read",
-        ]);
+          "pull_request_respond",
+          "pull_request_review",
+          "pull_request_update",
+        ];
+        expect((yield* listedTools(slow, true)).sort()).toEqual(prTools);
         expect(slowLookups).toBe(1);
         const parentTools = yield* listedTools(parentToken);
         const childTools = yield* listedTools(childToken);
@@ -1630,11 +1636,7 @@ it.effect(
         expect((yield* listedTools(logsOnly)).filter((name) => name.startsWith("ci_"))).toEqual([
           "ci_logs",
         ]);
-        expect((yield* listedTools(noCi, true)).sort()).toEqual([
-          "link_pull_request",
-          "pull_request_list",
-          "pull_request_read",
-        ]);
+        expect((yield* listedTools(noCi, true)).sort()).toEqual(prTools);
         const tid = ThreadId.make("thread-noCi");
         yield* eventSink.write({
           events: [
@@ -1664,12 +1666,7 @@ it.effect(
             },
           ],
         });
-        expect((yield* listedTools(noCi, true)).sort()).toEqual([
-          "ci_logs",
-          "link_pull_request",
-          "pull_request_list",
-          "pull_request_read",
-        ]);
+        expect((yield* listedTools(noCi, true)).sort()).toEqual(["ci_logs", ...prTools]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
