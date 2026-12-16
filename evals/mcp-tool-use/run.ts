@@ -623,6 +623,7 @@ const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedb
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = new Set([
   ...enabledWhen(McpInvocationContext.hiddenWithoutForge),
+  ...enabledWhen(McpInvocationContext.canListPullRequests),
   ...enabledWhen(McpInvocationContext.hasCheckLogs),
   ...enabledWhen(McpInvocationContext.hasCheckRerun),
 ]);

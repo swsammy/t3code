@@ -349,6 +349,20 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notInclude(deferred, "mcp__t3-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
   assert.include(deferred, "mcp__t3-code__watch_pull_request");
+  const noForge = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    forge: false,
+  });
+  for (const name of ["pull_request_list", "pull_request_read", "ci_logs", "ci_rerun"]) {
+    const toolName = "mcp__t3-code__" + name;
+    assert.include(deferred, toolName);
+    assert.notInclude(String(noForge.system[2]?.text), toolName);
+    assert.notInclude(
+      noForge.t3.map((tool) => tool.name),
+      toolName,
+    );
+  }
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
