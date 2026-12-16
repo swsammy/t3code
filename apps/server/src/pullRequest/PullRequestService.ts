@@ -279,9 +279,11 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestError>;
     /** Emits when the host reports a change; empty where the host has no event feed. */
     readonly changes: (input: PullRequestRef) => Stream.Stream<void>;
-    /** Whether the project's checkout is on a forge T3 reads change requests from. */
-    readonly servesProject: (projectId: ProjectId) => Effect.Effect<boolean>;
-    /** The project as `servesProject` sees it: identity resolved, its forge refined. */
+    readonly forgeCapabilities: (
+      projectId: ProjectId,
+      links: ReadonlyArray<Omit<PullRequestRef, "projectId">>,
+    ) => Effect.Effect<ForgeCapabilities, PullRequestError>;
+    /** The project with its identity resolved and its forge refined. */
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
@@ -381,6 +383,11 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
+
+export type ForgeCapabilities = ReadonlyMap<
+  string,
+  { readonly logs: boolean; readonly rerun: boolean }
+>;
 
 export interface SupportedProject {
   readonly cursorKey: string;
@@ -1468,12 +1475,29 @@ const make = Effect.gen(function* () {
   const canonicalRef = <I extends PullRequestRef>(input: I) =>
     resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
 
-  // A failed read keeps the tools: their calls report the failure.
-  const servesProject: PullRequestService["Service"]["servesProject"] = (projectId) =>
-    listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ supported }) => supported.length > 0),
-      Effect.orElseSucceed(() => true),
-    );
+  const forgeCapabilities: PullRequestService["Service"]["forgeCapabilities"] = Effect.fn(
+    "PullRequestService.forgeCapabilities",
+  )(function* (projectId, links) {
+    const { supported } = yield* listWorkspaceProjects({ projectId });
+    const hosts = new Map<string, { logs: boolean; rerun: boolean }>();
+    const add = ({ host, api }: SupportedProject) => {
+      hosts.set(host.toLowerCase(), {
+        logs: api.getCheckLogs !== undefined,
+        rerun: api.rerunChecks !== undefined,
+      });
+    };
+    for (const project of supported) add(project);
+    // Stacks can link many PRs on the same external forge. Resolve it only once.
+    const seen = new Set(hosts.keys());
+    for (const link of links) {
+      const host = link.host?.toLowerCase();
+      if (!host || seen.has(host)) continue;
+      seen.add(host);
+      const project = yield* requireProject({ ...link, projectId }).pipe(Effect.option);
+      if (Option.isSome(project)) add(project.value);
+    }
+    return hosts;
+  });
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
@@ -4765,7 +4789,7 @@ const make = Effect.gen(function* () {
     if (read === undefined) {
       return yield* new PullRequestOperationError({
         operation: "checkLogs",
-        detail: "This host cannot read check logs.",
+        detail: `T3 cannot read check logs on ${project.host}. Follow the repository’s CI instructions or open the check on ${project.host}.`,
       });
     }
     const checks = yield* selectChecks(project, input, "checkLogs");
@@ -4802,7 +4826,7 @@ const make = Effect.gen(function* () {
     if (rerun === undefined) {
       return yield* new PullRequestOperationError({
         operation: "rerunChecks",
-        detail: "This host cannot re-run checks.",
+        detail: `T3 cannot re-run checks on ${project.host}. Follow the repository’s CI instructions or open the check on ${project.host}.`,
       });
     }
     // A cached failed job may have been retried or superseded since it was displayed.
@@ -5046,7 +5070,7 @@ const make = Effect.gen(function* () {
     ),
     activity: credentialCached(activity),
     changes,
-    servesProject,
+    forgeCapabilities,
     addressedProject,
     preview: credentialCached(preview),
     threadComments,

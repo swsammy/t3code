@@ -116,7 +116,7 @@ const layerLiveThreadShell = Layer.effect(
 
 const makeLayerPullRequestsSupport = (
   prefix: string,
-  servesProject: PullRequestService.PullRequestService["Service"]["servesProject"],
+  forgeCapabilities: PullRequestService.PullRequestService["Service"]["forgeCapabilities"],
 ) => {
   const layerSupport = makeLayerMcpSupport(prefix);
   const layerPullRequests = PullRequestService.layer.pipe(
@@ -130,7 +130,7 @@ const makeLayerPullRequestsSupport = (
     Effect.map(PullRequestService.PullRequestService, (real) =>
       PullRequestService.PullRequestService.of({
         ...real,
-        servesProject,
+        forgeCapabilities,
       }),
     ),
   ).pipe(Layer.provide(layerPullRequests));
@@ -1471,7 +1471,19 @@ it.effect(
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
-            Effect.succeed(projectId !== "project-noForgeToken"),
+            Effect.succeed(
+              projectId === "project-noForgeToken"
+                ? new Map<string, { logs: boolean; rerun: boolean }>()
+                : new Map([
+                    [
+                      "forge.example",
+                      {
+                        logs: projectId !== "project-noCi",
+                        rerun: projectId !== "project-noCi" && projectId !== "project-logsOnly",
+                      },
+                    ],
+                  ]),
+            ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1489,6 +1501,8 @@ it.effect(
           });
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
+        const noCi = yield* issueFor("noCi", false);
+        const logsOnly = yield* issueFor("logsOnly", false);
         const noForgeToken = yield* issueFor("noForgeToken", false);
         const serverLayer = McpHttpServer.layerMcpTransport(
           McpHttpServer.layerPullRequestsToolkit,
@@ -1551,6 +1565,12 @@ it.effect(
             "ci_rerun",
           ]),
         );
+        const noCiTools = yield* listedTools(noCi);
+        expect(noCiTools).toContain("pull_request_read");
+        expect(noCiTools.filter((name) => name.startsWith("ci_"))).toEqual([]);
+        expect((yield* listedTools(logsOnly)).filter((name) => name.startsWith("ci_"))).toEqual([
+          "ci_logs",
+        ]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),

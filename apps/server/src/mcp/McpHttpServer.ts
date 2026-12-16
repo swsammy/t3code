@@ -45,6 +45,11 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  legacyThreadPullRequestKey,
+  threadPullRequestsOf,
+  visibleThreadPullRequests,
+} from "../sourceControl/threadPullRequests.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -319,7 +324,7 @@ const withLinkLabel = (
     : { ...invocation, client: { ...invocation.client, label } };
 };
 
-// Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
+// On timeout or failure, keep PR tools listed but withhold unconfirmed CI actions.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
@@ -376,14 +381,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const forgeOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
+    lookup: (threadId: ThreadId): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> =>
       Option.isNone(pullRequests) || Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
             Effect.flatMap((thread) =>
               thread === null
                 ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
+                : pullRequests.value.forgeCapabilities(thread.projectId, [
+                    ...visibleThreadPullRequests(threadPullRequestsOf(thread)),
+                    ...(thread.branchPullRequest
+                      ? [legacyThreadPullRequestKey(thread.branchPullRequest)]
+                      : []),
+                  ]),
             ),
             Effect.orElseSucceed(() => undefined),
           ),

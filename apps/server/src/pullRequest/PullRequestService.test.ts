@@ -375,8 +375,10 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
       [["code.example.test", 42]],
     );
     // Agents get the forge tools only where the host is one T3 reads.
-    assert.isTrue(yield* service.servesProject("p1" as ProjectId));
-    assert.isFalse(yield* service.servesProject("p2" as ProjectId));
+    assert.isTrue(
+      (yield* service.forgeCapabilities("p1" as ProjectId, [])).has("code.example.test"),
+    );
+    assert.strictEqual((yield* service.forgeCapabilities("p2" as ProjectId, [])).size, 0);
     // ...and those tools build PR URLs through the same refined forge.
     const target = yield* resolveTarget(
       { repository: "team/project", number: 42 },
@@ -894,6 +896,44 @@ it.effect(
     }),
 );
 
+it.effect("resolves CI support per linked forge and names the unsupported target at dispatch", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({
+          id: "p2",
+          title: "mirror",
+          workspaceRoot: "/b",
+          repository: "acme/web",
+          provider: "forgejo",
+          host: "codeberg.org",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getCheckLogs: () => Effect.succeed([]),
+          rerunChecks: () => Effect.succeed([]),
+        }),
+        fakePullRequestProvider(SourceControlProviderKind.make("forgejo"), {}),
+      ],
+    });
+    const ref = {
+      projectId: "p1" as ProjectId,
+      host: "codeberg.org",
+      repository: "acme/web",
+      number: 1,
+    };
+    const hosts = yield* service.forgeCapabilities(ref.projectId, [ref]);
+    assert.deepStrictEqual(hosts.get("github.com"), { logs: true, rerun: true });
+    assert.deepStrictEqual(hosts.get(ref.host), { logs: false, rerun: false });
+    const logs = yield* Effect.flip(service.checkLogs({ ...ref, tailLines: 50 }));
+    const rerun = yield* Effect.flip(service.rerunChecks(ref));
+    assert.include(logs.message, "cannot read check logs on codeberg.org");
+    assert.include(rerun.message, "cannot re-run checks on codeberg.org");
+  }),
+);
+
 it.effect(
   "reads logs of the failing checks, or of the one named, and names the checks it lacks",
   () =>
@@ -938,6 +978,10 @@ it.effect(
         ],
       });
       const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      assert.deepStrictEqual(
+        (yield* service.forgeCapabilities(reference.projectId, [])).get("github.com"),
+        { logs: true, rerun: false },
+      );
       yield* service.checkLogs({ ...reference, tailLines: 50 });
       yield* service.checkLogs({ ...reference, check: "lint", tailLines: 50 });
       const missing = yield* Effect.flip(

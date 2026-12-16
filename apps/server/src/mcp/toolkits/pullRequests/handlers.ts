@@ -866,6 +866,12 @@ const make = Effect.gen(function* () {
           concurrency: 4,
         })
       : [];
+    const checks = checksSummary(detail.checks);
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const host = ref.host && scope.forge?.get(ref.host.toLowerCase());
+    const tools: Array<"ci_logs" | "ci_rerun"> = [];
+    if (host && host.logs) tools.push("ci_logs");
+    if (host && host.rerun) tools.push("ci_rerun");
     const result: Omit<ReadPullRequestResult, "host" | "repository" | "number" | "url"> = {
       title: detail.title,
       state: detail.state,
@@ -878,7 +884,7 @@ const make = Effect.gen(function* () {
       mergeability: detail.mergeability,
       behindBy: detail.behindBy ?? null,
       autoMergeEnabled: detail.autoMergeEnabled ?? null,
-      checks: checksSummary(detail.checks),
+      checks: checks.failed.length > 0 ? { ...checks, tools } : checks,
       unresolvedThreads: activity.reviewThreads.filter((thread) => !thread.isResolved).length,
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),

@@ -18,6 +18,8 @@ import * as Fiber from "effect/Fiber";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
 
+import type { ForgeCapabilities } from "../pullRequest/PullRequestService.ts";
+
 const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
@@ -180,8 +182,7 @@ export interface McpInvocationScope {
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
    */
   readonly origin?: string | undefined;
-  /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
-  readonly forge?: boolean;
+  readonly forge?: ForgeCapabilities;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -290,8 +291,18 @@ export const hiddenUnlessWorkflowEvents = (): boolean => {
 export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.forge !== false;
+  return scope?.forge === undefined || scope.forge.size > 0;
 };
+
+const hasCheckTool = (action: "logs" | "rerun") => (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  if (!scope?.thread) return true;
+  return scope.forge !== undefined && Array.from(scope.forge.values()).some((host) => host[action]);
+};
+
+export const hasCheckLogs = hasCheckTool("logs");
+export const hasCheckRerun = hasCheckTool("rerun");
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError

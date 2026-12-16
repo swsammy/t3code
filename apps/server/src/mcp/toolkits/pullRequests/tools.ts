@@ -624,6 +624,7 @@ export const ReadPullRequestResult = Schema.Struct({
     passed: Schema.Int,
     pending: Schema.Int,
     failed: Schema.Array(Schema.String),
+    tools: Schema.optional(Schema.Array(Schema.Literals(["ci_logs", "ci_rerun"]))),
     incomplete: Schema.optional(Schema.Literal(true)).annotate({
       description: "The host could not list some checks; checkRuns says which.",
     }),
@@ -965,7 +966,7 @@ const CheckLogsTool = Tool.make("ci_logs", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hasCheckLogs);
 
 const RerunChecksTool = Tool.make("ci_rerun", {
   description: "Re-run a PR's failing checks, or one named check.",
@@ -982,7 +983,7 @@ const RerunChecksTool = Tool.make("ci_rerun", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hasCheckRerun);
 
 export const PullRequestsToolkit = Toolkit.make(
   LinkPullRequestTool,

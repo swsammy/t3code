@@ -154,6 +154,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly forge?: PullRequestService.ForgeCapabilities;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -333,7 +334,10 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        ...(options.forge ? { forge: options.forge } : {}),
+      }),
       Effect.provide(layerDependencies),
     );
   return { commands, guideRequests, call };
@@ -933,6 +937,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const threadsOnly = yield* harness.call("pull_request_read", { include: ["threads"] });
         expect(threadsOnly.conversation?.truncated).toBe(true);
       }),
+    );
+
+    it.effect(
+      "offers CI actions for the same failed checks only on the linked host that supports them",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            project: { ...makeProject(), repositoryIdentity: null },
+            thread: makeThread([
+              makeLink(1),
+              makeLink(2, {
+                host: "codeberg.org",
+                url: "https://codeberg.org/t3tools/t3code/pulls/2",
+              }),
+            ]),
+            forge: new Map([
+              ["github.com", { logs: true, rerun: true }],
+              ["codeberg.org", { logs: false, rerun: false }],
+            ]),
+            pullRequests: {
+              detail: () => Effect.succeed(detail),
+              activity: () => Effect.succeed(activity),
+            },
+          });
+          const github = yield* harness.call("pull_request_read", { number: 1 });
+          const forgejo = yield* harness.call("pull_request_read", { number: 2 });
+          expect(github.checks.failed).toEqual(["Lint", "E2E"]);
+          expect(forgejo.checks.failed).toEqual(github.checks.failed);
+          expect(github.checks.tools).toEqual(["ci_logs", "ci_rerun"]);
+          expect(forgejo.checks.tools).toEqual([]);
+        }),
     );
 
     it.effect("reads an Azure DevOps PR by number at its organization and project", () =>

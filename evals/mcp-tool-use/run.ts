@@ -619,7 +619,11 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 // Agent feedback starts off, and T3 lists its tools only while it is on.
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
-const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
+const hiddenWithoutForge = new Set([
+  ...enabledWhen(McpInvocationContext.hiddenWithoutForge),
+  ...enabledWhen(McpInvocationContext.hasCheckLogs),
+  ...enabledWhen(McpInvocationContext.hasCheckRerun),
+]);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -1625,6 +1629,9 @@ export const t3Default = (
         description: null,
         url: null,
       }));
+      const failed = checkRuns
+        .filter((check) => check.status === "failure" || check.status === "cancelled")
+        .map((check) => check.name);
       const comments = (Array.isArray(world?.comments) ? world.comments : []).filter(isRecord);
       return {
         ...pullRequest(sample.repo, { number }),
@@ -1649,9 +1656,8 @@ export const t3Default = (
           pending: checkRuns.filter(
             (check) => check.status === "pending" || check.status === "action-required",
           ).length,
-          failed: checkRuns
-            .filter((check) => check.status === "failure" || check.status === "cancelled")
-            .map((check) => check.name),
+          failed,
+          ...(failed.length > 0 ? { tools: ["ci_logs", "ci_rerun"] } : {}),
         },
         unresolvedThreads: worldReviewThreads(world).filter((thread) => thread.isResolved !== true)
           .length,
