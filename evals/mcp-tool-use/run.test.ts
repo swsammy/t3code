@@ -184,6 +184,28 @@ it("orders the first successful target read before the CI action", () => {
   }
 });
 
+it("requires a read result before the action, including inside a code cell", async () => {
+  const rule = { order: [{ tool: "pull_request_read", success: true as const }, "ci_logs"] };
+  const catalog = ["pull_request_read", "ci_logs"].map((name) => ({ name, description: name }));
+  const batch = catalog.map(({ name }) => ({ tool: name, input: {}, step: 0, failed: false }));
+  const grade = (calls: SampleRun["calls"]) =>
+    failed(rule, { calls, text: "", stopReason: "end_turn" });
+  assert.lengthOf(grade(batch), 1);
+  const run = async (code: string) => {
+    const calls: Array<SampleRun["calls"][number]> = [];
+    await executeCodex(code, catalog, async (tool, input, position) => {
+      calls.push({ tool, input, step: 0, failed: false, cell: { id: "cell", ...position } });
+      return { checks: { tools: ["ci_logs"] } };
+    });
+    return grade(calls);
+  };
+  assert.lengthOf(await run("await Promise.all([tools.pull_request_read(), tools.ci_logs()])"), 1);
+  assert.deepEqual(
+    await run("const pr = await tools.pull_request_read(); await tools[pr.checks.tools[0]]()"),
+    [],
+  );
+});
+
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],

@@ -172,7 +172,9 @@ type Block = { readonly type: string; readonly [key: string]: unknown };
 type ApiMessage = { readonly role: "user" | "assistant"; readonly content: ReadonlyArray<Block> };
 type ApiTool = { readonly name: string; readonly [key: string]: unknown };
 type Usage = Record<keyof (typeof PRICES)[PricedModel], number>;
+type CellPosition = { readonly index: number; readonly resultsSeen: number };
 type Call = {
+  readonly cell?: CellPosition & { readonly id: string };
   readonly step: number;
   readonly tool: string;
   readonly input: unknown;
@@ -2904,7 +2906,19 @@ export const gradeSample = (
       typeof entry === "string" ? { tool: entry } : entry,
     );
     const firsts = ordered.map((entry) => firstMatch(entry));
-    const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
+    const inOrder = firsts.every((at, i) => {
+      const previous = firsts[i - 1] ?? -1;
+      if (at <= previous) return false;
+      if (!ordered[i - 1]?.success) return true;
+      const before = calls[previous]!;
+      const after = calls[at]!;
+      if (before.step !== after.step) return before.step < after.step;
+      return (
+        before.cell !== undefined &&
+        after.cell?.id === before.cell.id &&
+        after.cell.resultsSeen > before.cell.index
+      );
+    });
     add(`order ${ordered.map(label).join(" > ")}`, inOrder);
   }
   for (const [t, n] of Object.entries(expect.minCalls ?? {}))
@@ -3011,13 +3025,20 @@ const codexRequest = (base: Base, input: ReadonlyArray<Block>) => ({
 export const executeCodex = async (
   code: string,
   catalog: ReadonlyArray<{ name: string; description: string }>,
-  answer: (name: string, input: unknown) => Promise<unknown>,
+  answer: (name: string, input: unknown, position: CellPosition) => Promise<unknown>,
   saved: Record<string, unknown> = {},
 ) => {
-  const pending: Array<{ name: string; input: string; resolve: (value: string) => void }> = [];
+  // Capture visibility when the cell requests a call, before the FIFO drains parallel calls.
+  let resultsSeen = 0;
+  const pending: Array<{
+    name: string;
+    input: string;
+    resultsSeen: number;
+    resolve: (value: string) => void;
+  }> = [];
   const bridge = Object.setPrototypeOf(
     (name: string, input: string, resolve: (value: string) => void) =>
-      pending.push({ name, input, resolve }),
+      pending.push({ name, input, resultsSeen, resolve }),
     null,
   );
   const context = NodeVM.createContext(
@@ -3040,7 +3061,11 @@ export const executeCodex = async (
     if (count === 128) throw new Error("Code cell exceeded 128 tool calls.");
     const job = pending.shift();
     if (!job) throw new Error("Code cell stalled without a tool call.");
-    const result = await answer(job.name, JSON.parse(job.input));
+    const result = await answer(job.name, JSON.parse(job.input), {
+      index: count,
+      resultsSeen: job.resultsSeen,
+    });
+    resultsSeen++;
     context.__resolve = job.resolve;
     context.__result = JSON.stringify(result ?? null);
     run("__resolve(__result); delete globalThis.__resolve; delete globalThis.__result;");
@@ -3261,13 +3286,13 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
         if (!input) {
           return settle(own, yield* answerToolCall(sample, config, use));
         }
-        const answer = (name: string, args: unknown, record = true) => {
+        const answer = (name: string, args: unknown, position?: CellPosition) => {
           const tool = normalizeToolName(name);
           const normalized = normalizeToolInput(name, args);
           // A code cell's calls are recorded here; a direct function call already was.
           let recorded = own;
-          if (record) {
-            recorded = { step, tool, input: normalized };
+          if (position) {
+            recorded = { step, tool, input: normalized, cell: { id: use.id, ...position } };
             calls.push(recorded);
           }
           const call = { ...use, name, input: normalized };
@@ -3303,7 +3328,7 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
                     answer,
                     sample.codeStore,
                   )
-                : await answer(use.name, use.input, false);
+                : await answer(use.name, use.input);
             const item = {
               type: use.name === "exec" ? "custom_tool_call_output" : "function_call_output",
               call_id: use.id,
