@@ -258,11 +258,19 @@ describe("Pi MCP tool results", () => {
     assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
     await bridge.handlers.get("before_agent_start")!(event, ctx);
     assert.equal(lists, 3);
+    assert.lengthOf(
+      bridge.requests.filter((request) => request.method === "tools/call"),
+      1,
+    );
   });
 
-  it.each([true, false])(
-    "withdraws only CI tools missing from the thread catalog (modern=%s)",
-    async (modern) => {
+  it.each([
+    { modern: false, search: false },
+    { modern: true, search: false },
+    { modern: true, search: true },
+  ])(
+    "withdraws and restores CI tools (modern=$modern, search=$search)",
+    async ({ modern, search }) => {
       const tools = [
         "pull_request_read",
         "link_pull_request",
@@ -273,12 +281,15 @@ describe("Pi MCP tool results", () => {
       let available = ["ci_logs", "ci_rerun"];
       const bridge = await loadMcpBridge({
         modern,
-        toolSearchAvailable: modern,
+        toolSearchAvailable: search,
         activatesOnRegistration: true,
         listTools: () => [...tools, ...available],
         result: { structuredContent: { checks: { tools: actions } } },
       });
-      const ctx = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+      const ctx = {
+        model: { api: search ? "openai-completions" : "anthropic-messages" },
+        ui: { notify: assert.fail },
+      };
       await bridge.handlers.get("session_start")!({ systemPrompt: "" }, ctx);
       const logs = "mcp__t3-code__ci_logs";
       const rerun = "mcp__t3-code__ci_rerun";
@@ -295,12 +306,12 @@ describe("Pi MCP tool results", () => {
       assert.notInclude(bridge.declaredTools(), logs);
       assert.notInclude(bridge.callableTools(), logs);
       assert.isTrue((await bridge.callModelTool("mcp__t3_code__ci_logs", {})).isError);
+      const withoutCI = [...bridge.getActiveTools()];
       bridge.restoreActiveTools(saved);
       await bridge.handlers.get("session_tree")!({ systemPrompt: "" }, ctx);
       assert.notInclude(bridge.callableTools(), logs);
       assert.notInclude(bridge.declaredTools(), rerun);
       assert.include(bridge.getActiveTools(), "read");
-      const withoutCI = [...bridge.getActiveTools()];
       available = ["ci_logs"];
       actions.push("ci_logs");
       await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
