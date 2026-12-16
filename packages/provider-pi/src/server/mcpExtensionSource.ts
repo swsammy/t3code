@@ -848,7 +848,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   let eagerSchemas = false;
   const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
-    if (!supportsExposure) return;
+    if (!supportsExposure) {
+      // Older Pi restores registered tools from the transcript, including withdrawn actions.
+      const active = pi.getActiveTools();
+      const kept = active.filter((name) =>
+        (name !== "mcp__t3-code__ci_logs" && name !== "mcp__t3-code__ci_rerun") ||
+        catalog.some((tool) => "mcp__t3-code__" + tool.name === name));
+      if (kept.length !== active.length) pi.setActiveTools(kept);
+      return;
+    }
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
     const exposureChanged = deferOptionalTools !== hasToolSearch;

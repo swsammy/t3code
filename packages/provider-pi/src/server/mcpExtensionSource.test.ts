@@ -255,15 +255,14 @@ describe("Pi MCP tool results", () => {
         listTools: () => [...tools, ...available],
         result: { structuredContent: { checks: { tools: actions } } },
       });
-      await bridge.handlers.get("session_start")!(
-        { systemPrompt: "" },
-        { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
-      );
+      const ctx = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+      await bridge.handlers.get("session_start")!({ systemPrompt: "" }, ctx);
       const logs = "mcp__t3-code__ci_logs";
       const rerun = "mcp__t3-code__ci_rerun";
       const read = () => bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
       await read();
       assert.include(bridge.declaredTools(), logs);
+      const saved = [...bridge.getActiveTools()];
       available = ["ci_logs"];
       await bridge.callModelTool("mcp__t3-code__unlink_pull_requests", {});
       assert.notInclude(bridge.callableTools(), rerun);
@@ -273,6 +272,11 @@ describe("Pi MCP tool results", () => {
       assert.notInclude(bridge.declaredTools(), logs);
       assert.notInclude(bridge.callableTools(), logs);
       assert.isTrue((await bridge.callModelTool("mcp__t3_code__ci_logs", {})).isError);
+      bridge.restoreActiveTools(saved);
+      await bridge.handlers.get("session_tree")!({ systemPrompt: "" }, ctx);
+      assert.notInclude(bridge.callableTools(), logs);
+      assert.notInclude(bridge.declaredTools(), rerun);
+      assert.include(bridge.getActiveTools(), "read");
       available = ["ci_logs"];
       actions.push("ci_logs");
       await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
