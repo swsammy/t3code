@@ -385,7 +385,11 @@ const ACTION_ACCESS_REFUSALS: Record<PullRequestAction, string> = {
 const REVIEWER_REQUEST_REFUSAL = "You need write access on this repository to ask for a review.";
 const LABEL_CHANGE_REFUSAL = "You need triage access on this repository to change its labels.";
 
-type CheckActions = { readonly logs: boolean; readonly rerun: boolean; readonly listOnly?: true };
+type CheckActions = {
+  readonly logs: boolean;
+  readonly rerun: boolean;
+  readonly listOnly?: true | "pending";
+};
 // An unknown self-hosted forge can be a transient discovery failure.
 export type ForgeCapabilities = ReadonlyMap<string, CheckActions | undefined>;
 
@@ -1531,8 +1535,12 @@ const make = Effect.gen(function* () {
       if (alias !== undefined) hosts.set(alias, actions);
     };
     for (const [host, { kind }] of unimplemented) {
-      if (kind === "unknown" && pendingHosts.has(host) && selectable(host.toLowerCase()))
-        hosts.set(host.toLowerCase(), undefined);
+      if (kind !== "unknown" || !pendingHosts.has(host)) continue;
+      const key = host.toLowerCase();
+      hosts.set(
+        key,
+        selectable(key) ? undefined : { logs: false, rerun: false, listOnly: "pending" },
+      );
     }
     for (const project of supported) {
       const host = project.host.toLowerCase();

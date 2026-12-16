@@ -357,17 +357,28 @@ it.effect(
 it.effect("retries unanswered project discovery but hides settled and unsupported hosts", () =>
   Effect.gen(function* () {
     let probes = 0;
+    const checkout = (kind: string) =>
+      project({
+        id: kind,
+        title: kind,
+        workspaceRoot: "/" + kind,
+        repository: "team/project",
+        provider: kind,
+        host: kind + ".example.test",
+      });
+    const unknown = checkout("unknown");
     const service = yield* makeService({
-      projects: ["unknown", "gitlab"].map((kind) =>
-        project({
-          id: kind,
-          title: kind,
-          workspaceRoot: "/" + kind,
-          repository: "team/project",
-          provider: kind,
-          host: kind + ".example.test",
-        }),
-      ),
+      projects: [
+        unknown,
+        checkout("gitlab"),
+        {
+          ...checkout("gitlab"),
+          id: "root" as ProjectId,
+          workspaceRoot: "/root",
+          trackedFolders: [{ name: "unknown", path: "/unknown", discovered: true }],
+        },
+      ],
+      resolveRepositoryIdentity: () => Effect.succeed(unknown.repositoryIdentity!),
       providers: [],
       sourceControlRegistrations: [
         {
@@ -380,10 +391,16 @@ it.effect("retries unanswered project discovery but hides settled and unsupporte
             installHint: "Install gh.",
             probe: () => Effect.die("unused"),
             refineUnknownRemote: () =>
-              ++probes === 1 ? Effect.fail(requestFailed) : Effect.succeed(null),
+              ++probes <= 2 ? Effect.fail(requestFailed) : Effect.succeed(null),
           },
         },
       ],
+    });
+    const pending = yield* service.forgeCapabilities("root" as ProjectId, []);
+    assert.deepStrictEqual(pending.get("unknown.example.test"), {
+      logs: false,
+      rerun: false,
+      listOnly: "pending",
     });
     const id = "unknown" as ProjectId;
     const hosts = yield* service.forgeCapabilities(id, []);
@@ -398,7 +415,7 @@ it.effect("retries unanswered project discovery but hides settled and unsupporte
     };
     assert.strictEqual((yield* service.forgeCapabilities(id, [link])).size, 0);
     assert.strictEqual((yield* service.forgeCapabilities("gitlab" as ProjectId, [])).size, 0);
-    assert.strictEqual(probes, 2);
+    assert.strictEqual(probes, 3);
   }),
 );
 

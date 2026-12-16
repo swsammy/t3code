@@ -422,7 +422,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       timeToLive: (exit) =>
         Exit.isSuccess(exit) &&
         exit.value !== undefined &&
-        !Array.from(exit.value.forge.values()).includes(undefined)
+        !Array.from(exit.value.forge.values()).some(
+          (host) => host === undefined || host.listOnly === "pending",
+        )
           ? Duration.minutes(1)
           : Duration.seconds(5),
     },
