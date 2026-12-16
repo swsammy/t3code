@@ -323,6 +323,30 @@ it.effect(
     }),
 );
 
+it.effect(
+  "keeps an undiscovered project host retryable without advertising known unsupported providers",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: ["unknown", "gitlab"].map((kind) =>
+          project({
+            id: kind,
+            title: kind,
+            workspaceRoot: "/" + kind,
+            repository: "team/project",
+            provider: SourceControlProviderKind.make(kind),
+            host: kind + ".example.test",
+          }),
+        ),
+        providers: [],
+      });
+      const hosts = yield* service.forgeCapabilities("unknown" as ProjectId, []);
+      assert.isTrue(hosts.has("unknown.example.test"));
+      assert.isUndefined(hosts.get("unknown.example.test"));
+      assert.strictEqual((yield* service.forgeCapabilities("gitlab" as ProjectId, [])).size, 0);
+    }),
+);
+
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

@@ -1477,7 +1477,7 @@ const make = Effect.gen(function* () {
   const forgeCapabilities: PullRequestService["Service"]["forgeCapabilities"] = Effect.fn(
     "PullRequestService.forgeCapabilities",
   )(function* (projectId, links) {
-    const { supported } = yield* listWorkspaceProjects({ projectId });
+    const { supported, unimplemented } = yield* listWorkspaceProjects({ projectId });
     const hosts = new Map<string, CheckActions | undefined>();
     const add = ({ host, api }: SupportedProject, alias?: string) => {
       const actions = {
@@ -1487,6 +1487,9 @@ const make = Effect.gen(function* () {
       hosts.set(host.toLowerCase(), actions);
       if (alias !== undefined) hosts.set(alias, actions);
     };
+    for (const [host, { kind }] of unimplemented) {
+      if (kind === "unknown") hosts.set(host.toLowerCase(), undefined);
+    }
     for (const project of supported) add(project);
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
     for (const link of links) {
