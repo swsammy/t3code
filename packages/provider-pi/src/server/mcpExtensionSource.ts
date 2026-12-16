@@ -763,7 +763,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
               signal,
             );
             if (name === "pull_request_read" || linkChanges.has(name)) {
-              await refreshCheckTools(name, result, signal);
+              // A local refresh failure must not turn a completed link into a retry.
+              await refreshCheckTools(name, result, signal).catch(() => undefined);
             }
             const content = mcpModelContent(result);
             if (isMcpToolError(result) && !content.some((part) => part.type === "text" && part.text.length > 0)) {
@@ -795,13 +796,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
     const id = ++refreshId;
     const timeout = AbortSignal.timeout(3000);
-    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout).catch(() => undefined);
+    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout);
     if (!latest?.length || id !== refreshId) return;
     const next = latest.filter(isCheckTool);
     const added = next.filter((tool) => !current.some((old) => old.name === tool.name));
     const removed = current.filter((tool) => !next.some((item) => item.name === tool.name));
     if (!added.length && !removed.length) return;
-    catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
     // Pi has no unregisterTool. Hidden exposure also removes deferred tools from search.
     if (supportsExposure) registerTools(removed, true);
     registerTools(added);
@@ -816,7 +816,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
       }
       pi.setActiveTools(active);
     }
-    reconcileDiscovery();
+    const previous = catalog;
+    catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
+    try {
+      reconcileDiscovery();
+    } catch (error) {
+      catalog = previous;
+      throw error;
+    }
   };
 
   const ensureStarted = () => {

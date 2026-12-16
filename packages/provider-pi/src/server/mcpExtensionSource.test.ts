@@ -208,6 +208,35 @@ describe("Pi MCP tool results", () => {
     assert.equal(lists, 2);
   });
 
+  it("preserves a successful link when Pi registration fails and retries on the next read", async () => {
+    const logs = "mcp__t3-code__ci_logs";
+    let first = true;
+    const tools = ["link_pull_request", "pull_request_read"];
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => tools,
+      allowsTool: (name) => {
+        if (name === logs && first) {
+          first = false;
+          throw new Error("Registration failed");
+        }
+        return true;
+      },
+      result: { structuredContent: { checks: { tools: ["ci_logs"] } } },
+    });
+    await bridge.handlers.get("session_start")!(
+      { systemPrompt: "" },
+      { ui: { notify: assert.fail } },
+    );
+    tools.push("ci_logs");
+    const result = await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
+    assert.isUndefined(result.isError);
+    assert.notInclude(bridge.callableTools(), logs);
+    await bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
+    assert.include(bridge.callableTools(), logs);
+  });
+
   it.each([true, false])(
     "withdraws only CI tools missing from the thread catalog (modern=%s)",
     async (modern) => {
