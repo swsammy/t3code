@@ -785,8 +785,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // A PR reports only its own actions. Only the thread catalog can withdraw a tool.
   const linkChanges = new Set(["link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
   let refreshId = 0;
+  let appliedRefreshId = 0;
   const isCheckTool = (tool: McpTool) => tool.name === "ci_logs" || tool.name === "ci_rerun";
-  const refreshCheckTools = async (name: string, result: JsonValue | undefined, signal?: AbortSignal) => {
+  const refreshCheckTools = async (name?: string, result?: JsonValue, signal?: AbortSignal) => {
     const current = catalog.filter(isCheckTool);
     if (name === "pull_request_read") {
       const read = result as { structuredContent?: { checks?: { tools?: unknown } } } | undefined;
@@ -801,25 +802,23 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const next = latest.filter(isCheckTool);
     const added = next.filter((tool) => !current.some((old) => old.name === tool.name));
     const removed = current.filter((tool) => !next.some((item) => item.name === tool.name));
-    if (!added.length && !removed.length) return;
+    if (!added.length && !removed.length) {
+      appliedRefreshId = id;
+      return;
+    }
     // Pi has no unregisterTool. Hidden exposure also removes deferred tools from search.
     if (supportsExposure) registerTools(removed, true);
     registerTools(added);
-    if (removed.length || !supportsExposure) {
+    if (removed.length && supportsExposure) {
       const active = pi.getActiveTools().filter((name) => !removed.some((tool) =>
         name === "mcp__t3-code__" + tool.name || name === ALIAS_PREFIX + tool.name));
-      if (!supportsExposure) {
-        for (const tool of added) {
-          const publicName = "mcp__t3-code__" + tool.name;
-          if (!active.includes(publicName)) active.push(publicName);
-        }
-      }
       pi.setActiveTools(active);
     }
     const previous = catalog;
     catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
     try {
-      reconcileDiscovery();
+      reconcileDiscovery(undefined, added);
+      appliedRefreshId = id;
     } catch (error) {
       catalog = previous;
       throw error;
@@ -847,14 +846,18 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   await ensureStarted().catch(() => undefined);
 
   let eagerSchemas = false;
-  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">, activate: ReadonlyArray<McpTool> = []) => {
     if (!supportsExposure) {
       // Older Pi restores registered tools from the transcript, including withdrawn actions.
       const active = pi.getActiveTools();
       const kept = active.filter((name) =>
         (name !== "mcp__t3-code__ci_logs" && name !== "mcp__t3-code__ci_rerun") ||
         catalog.some((tool) => "mcp__t3-code__" + tool.name === name));
-      if (kept.length !== active.length) pi.setActiveTools(kept);
+      for (const tool of activate) {
+        const name = "mcp__t3-code__" + tool.name;
+        if (!kept.includes(name)) kept.push(name);
+      }
+      if (kept.length !== active.length || kept.some((name, i) => name !== active[i])) pi.setActiveTools(kept);
       return;
     }
     // A disabled or replaced search builtin cannot discover deferred tools.
@@ -909,7 +912,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Tree navigation restores its saved loadout after session_start.
-  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx));
+  pi.on("session_tree", (_event, ctx) => reconcileDiscovery(ctx, catalog.filter(isCheckTool)));
   pi.on("model_select", (_event, ctx) => reconcileDiscovery(ctx));
   pi.on("session_start", async (_event, ctx) => {
     reconcileDiscovery(ctx);
@@ -922,7 +925,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (appliedRefreshId !== refreshId) await refreshCheckTools().catch(() => undefined);
     reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
     const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");

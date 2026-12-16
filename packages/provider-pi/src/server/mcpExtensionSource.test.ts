@@ -237,6 +237,29 @@ describe("Pi MCP tool results", () => {
     assert.include(bridge.callableTools(), logs);
   });
 
+  it("retries a missing catalog after unlink on the next turn and stops once refreshed", async () => {
+    let lists = 0;
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => {
+        lists++;
+        if (lists === 2) return [];
+        return lists === 1 ? ["unlink_pull_request", "ci_logs"] : ["unlink_pull_request"];
+      },
+    });
+    const ctx = { ui: { notify: assert.fail } };
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, ctx);
+    const unlink = await bridge.callModelTool("mcp__t3-code__unlink_pull_request", {});
+    assert.isUndefined(unlink.isError);
+    assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.equal(lists, 3);
+  });
+
   it.each([true, false])(
     "withdraws only CI tools missing from the thread catalog (modern=%s)",
     async (modern) => {
@@ -277,10 +300,15 @@ describe("Pi MCP tool results", () => {
       assert.notInclude(bridge.callableTools(), logs);
       assert.notInclude(bridge.declaredTools(), rerun);
       assert.include(bridge.getActiveTools(), "read");
+      const withoutCI = [...bridge.getActiveTools()];
       available = ["ci_logs"];
       actions.push("ci_logs");
       await bridge.callModelTool("mcp__t3-code__link_pull_request", {});
       assert.include(bridge.declaredTools(), logs);
+      bridge.restoreActiveTools(withoutCI);
+      await bridge.handlers.get("session_tree")!({ systemPrompt: "" }, ctx);
+      assert.include(bridge.declaredTools(), logs);
+      assert.notInclude(bridge.declaredTools(), rerun);
       actions.pop();
       available = [];
       await read();
