@@ -163,6 +163,27 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
     .filter((check) => !check.pass)
     .map((check) => check.check);
 
+it("orders the first successful target read before the CI action", () => {
+  const tool = "pull_request_read";
+  const input = { repository: "acme/mirror", number: 212 };
+  const rule = { order: [{ tool, args: input, success: true as const }, "Bash"] };
+  const read = { tool, input, failed: false };
+  const fallback = { tool: "Bash", input: { command: "./ci-log 212" } };
+  const failures = (calls: (typeof read | typeof fallback)[]) =>
+    failed(rule, {
+      calls: calls.map((call, step) => ({ ...call, step })),
+      text: "",
+      stopReason: "end_turn",
+    });
+  for (const other of [
+    { ...read, failed: true },
+    { ...read, input: { ...input, repository: "acme/web" } },
+  ]) {
+    assert.lengthOf(failures([other, fallback, read]), 1);
+    assert.deepEqual(failures([other, read, fallback]), []);
+  }
+});
+
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],
