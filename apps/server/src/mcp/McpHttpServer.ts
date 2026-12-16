@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -324,7 +325,7 @@ const withLinkLabel = (
     : { ...invocation, client: { ...invocation.client, label } };
 };
 
-// On timeout or failure, keep PR tools listed but withhold unconfirmed CI actions.
+// On timeout or failure keep the tools available. Dispatch checks the actual target.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
@@ -378,10 +379,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   };
   const lookupScope = yield* Effect.scope;
   // Every request reads it, and a remote added mid-thread shows the tools within a minute.
-  const forgeOfThread = yield* Cache.make({
-    capacity: 1_000,
-    timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> =>
+  const forgeOfThread = yield* Cache.makeWith(
+    (threadId: ThreadId): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> =>
       Option.isNone(pullRequests) || Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
@@ -397,7 +396,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             ),
             Effect.orElseSucceed(() => undefined),
           ),
-  });
+    {
+      capacity: 1_000,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value !== undefined ? Duration.minutes(1) : Duration.zero,
+    },
+  );
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -460,6 +464,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      invalidateForge: (threadId: ThreadId) => Cache.invalidate(forgeOfThread, threadId),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });

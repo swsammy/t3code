@@ -868,10 +868,22 @@ const make = Effect.gen(function* () {
       : [];
     const checks = checksSummary(detail.checks);
     const scope = yield* McpInvocationContext.McpInvocationContext;
-    const host = ref.host && scope.forge?.get(ref.host.toLowerCase());
+    const host = ref.host?.toLowerCase();
+    let support = host === undefined ? undefined : scope.forge?.get(host);
+    if (host !== undefined && support === undefined) {
+      // A newly linked host may be missing from the minute-old listing. Let the next call see it too.
+      if (scope.thread && scope.forge)
+        yield* scope.invalidateForge?.(scope.thread.threadId) ?? Effect.void;
+      support = yield* pullRequests.forgeCapabilities(ref.projectId, [ref]).pipe(
+        Effect.map((hosts) => hosts.get(host)),
+        Effect.orElseSucceed(() => undefined),
+        Effect.timeoutOption("1 second"),
+        Effect.map(Option.getOrUndefined),
+      );
+    }
     const tools: Array<"ci_logs" | "ci_rerun"> = [];
-    if (host && host.logs) tools.push("ci_logs");
-    if (host && host.rerun) tools.push("ci_rerun");
+    if (support?.logs) tools.push("ci_logs");
+    if (support?.rerun) tools.push("ci_rerun");
     const result: Omit<ReadPullRequestResult, "host" | "repository" | "number" | "url"> = {
       title: detail.title,
       state: detail.state,
@@ -884,7 +896,7 @@ const make = Effect.gen(function* () {
       mergeability: detail.mergeability,
       behindBy: detail.behindBy ?? null,
       autoMergeEnabled: detail.autoMergeEnabled ?? null,
-      checks: checks.failed.length > 0 ? { ...checks, tools } : checks,
+      checks: support === undefined ? checks : { ...checks, tools },
       unresolvedThreads: activity.reviewThreads.filter((thread) => !thread.isResolved).length,
       ...(activity.reviewThreadsTruncated === true ? { unresolvedThreadsTruncated: true } : {}),
       ...(wants("body") ? { body: detail.body } : {}),
@@ -949,6 +961,11 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const invalidateForge = (threadId: ThreadId) =>
+    McpInvocationContext.McpInvocationContext.pipe(
+      Effect.flatMap((scope) => scope.invalidateForge?.(threadId) ?? Effect.void),
+    );
+
   const linkToThread = Effect.fn("PullRequestsToolkit.linkToThread")(function* (
     thread: OrchestrationV2ThreadShell,
     target: ResolvedTarget,
@@ -972,6 +989,7 @@ const make = Effect.gen(function* () {
         source: "created",
       })
       .pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)));
+    yield* invalidateForge(thread.id);
   });
 
   return {
@@ -1005,6 +1023,7 @@ const make = Effect.gen(function* () {
 
             Effect.catchCause(dispatchFailure(PullRequestLinkFailedError)),
           );
+        yield* invalidateForge(thread.id);
         return { ...target, alreadyLinked, ...next };
       }),
     ),
@@ -1040,6 +1059,7 @@ const make = Effect.gen(function* () {
             });
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
         );
+        if (fresh.length > 0) yield* invalidateForge(thread.id);
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
           [...Map.groupBy(prs, (pr) => `${pr.host}/${pr.repository}`).values()].map((group) => ({
             host: group[0]!.host,
@@ -1087,6 +1107,7 @@ const make = Effect.gen(function* () {
 
             Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError)),
           );
+        yield* invalidateForge(thread.id);
         return {
           host: target.host,
           repository: target.repository,
@@ -1117,6 +1138,7 @@ const make = Effect.gen(function* () {
             });
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
         );
+        if (matching.length > 0) yield* invalidateForge(thread.id);
         // Numbers grouped by repository and state keep a large batch's result small.
         const groups = Map.groupBy(matching, (pr) => `${pr.host}/${pr.repository}/${pr.state}`);
         return {

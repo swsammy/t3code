@@ -1657,7 +1657,7 @@ export const t3Default = (
             (check) => check.status === "pending" || check.status === "action-required",
           ).length,
           failed,
-          ...(failed.length > 0 ? { tools: ["ci_logs", "ci_rerun"] } : {}),
+          tools: ["ci_logs", "ci_rerun"],
         },
         unresolvedThreads: worldReviewThreads(world).filter((thread) => thread.isResolved !== true)
           .length,

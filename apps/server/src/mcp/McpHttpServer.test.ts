@@ -11,6 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  PullRequestUnavailableError,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -1471,19 +1472,21 @@ it.effect(
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
-            Effect.succeed(
-              projectId === "project-noForgeToken"
-                ? new Map<string, { logs: boolean; rerun: boolean }>()
-                : new Map([
-                    [
-                      "forge.example",
-                      {
-                        logs: projectId !== "project-noCi",
-                        rerun: projectId !== "project-noCi" && projectId !== "project-logsOnly",
-                      },
-                    ],
-                  ]),
-            ),
+            projectId === "project-unknown"
+              ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
+              : Effect.succeed(
+                  projectId === "project-noForgeToken"
+                    ? new Map<string, { logs: boolean; rerun: boolean }>()
+                    : new Map([
+                        [
+                          "forge.example",
+                          {
+                            logs: projectId !== "project-noCi",
+                            rerun: projectId !== "project-noCi" && projectId !== "project-logsOnly",
+                          },
+                        ],
+                      ]),
+                ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1501,6 +1504,7 @@ it.effect(
           });
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
+        const unknown = yield* issueFor("unknown", false);
         const noCi = yield* issueFor("noCi", false);
         const logsOnly = yield* issueFor("logsOnly", false);
         const noForgeToken = yield* issueFor("noForgeToken", false);
@@ -1564,6 +1568,9 @@ it.effect(
             "ci_logs",
             "ci_rerun",
           ]),
+        );
+        expect(yield* listedTools(unknown)).toEqual(
+          expect.arrayContaining(["ci_logs", "ci_rerun"]),
         );
         const noCiTools = yield* listedTools(noCi);
         expect(noCiTools).toContain("pull_request_read");

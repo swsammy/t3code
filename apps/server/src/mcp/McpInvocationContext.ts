@@ -183,6 +183,7 @@ export interface McpInvocationScope {
    */
   readonly origin?: string | undefined;
   readonly forge?: ForgeCapabilities;
+  readonly invalidateForge?: (threadId: ThreadId) => Effect.Effect<void>;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
@@ -297,8 +298,9 @@ export const hiddenWithoutForge = (): boolean => {
 const hasCheckTool = (action: "logs" | "rerun") => (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  if (!scope?.thread) return true;
-  return scope.forge !== undefined && Array.from(scope.forge.values()).some((host) => host[action]);
+  return (
+    scope?.forge === undefined || Array.from(scope.forge.values()).some((host) => host[action])
+  );
 };
 
 export const hasCheckLogs = hasCheckTool("logs");

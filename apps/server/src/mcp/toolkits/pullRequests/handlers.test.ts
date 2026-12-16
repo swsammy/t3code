@@ -154,6 +154,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly invalidateForge?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly forge?: PullRequestService.ForgeCapabilities;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
@@ -336,6 +337,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...invocation(capabilities),
+        ...(options.invalidateForge ? { invalidateForge: options.invalidateForge } : {}),
         ...(options.forge ? { forge: options.forge } : {}),
       }),
       Effect.provide(layerDependencies),
@@ -362,10 +364,17 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("links by URL with source agent on the token's thread", () =>
       Effect.gen(function* () {
-        const harness = yield* makeHarness();
+        const invalidated: ThreadId[] = [];
+        const harness = yield* makeHarness({
+          invalidateForge: (id) =>
+            Effect.sync(() => {
+              invalidated.push(id);
+            }),
+        });
         const result = yield* harness.call("link_pull_request", {
           url: "https://github.com/T3Tools/T3Code/pull/123/files",
         });
+        expect(invalidated).toEqual([THREAD_ID]);
         expect(result).toEqual({
           host: "github.com",
           repository: "t3tools/t3code",
@@ -968,6 +977,34 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           expect(github.checks.tools).toEqual(["ci_logs", "ci_rerun"]);
           expect(forgejo.checks.tools).toEqual([]);
         }),
+    );
+
+    it.effect("rechecks a newly linked host and distinguishes unknown support from no CI", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          forge: new Map([["codeberg.org", { logs: false, rerun: false }]]),
+          pullRequests: {
+            detail: () => Effect.succeed({ ...detail, checks: [] }),
+            activity: () => Effect.succeed(activity),
+            forgeCapabilities: (_, links) => {
+              expect(links[0]?.host).toBe("github.com");
+              return Effect.succeed(new Map([["github.com", { logs: true, rerun: false }]]));
+            },
+          },
+        });
+        const result = yield* harness.call("pull_request_read", { number: 1 });
+        expect(result.checks.tools).toEqual(["ci_logs"]);
+        const unknown = yield* makeHarness({
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+            forgeCapabilities: () => Effect.succeed(new Map()),
+          },
+        });
+        expect(
+          (yield* unknown.call("pull_request_read", { number: 1 })).checks.tools,
+        ).toBeUndefined();
+      }),
     );
 
     it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
