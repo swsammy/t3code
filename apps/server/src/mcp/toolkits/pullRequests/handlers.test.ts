@@ -603,6 +603,34 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("invalidates forge support when only the first change in a batch succeeds", () =>
+      Effect.gen(function* () {
+        const invalidated: ThreadId[] = [];
+        const harness = yield* makeHarness({
+          thread: makeThread([
+            makeLink(1, { headBranch: "one" }),
+            makeLink(2, { headBranch: "two" }),
+          ]),
+          invalidateForge: (id) =>
+            Effect.sync(() => {
+              invalidated.push(id);
+            }),
+          reject: (command) =>
+            (command.type === "thread.pull-request.link" ||
+              command.type === "thread.pull-request.unlink") &&
+            command.number % 2 === 0
+              ? "rejected"
+              : null,
+        });
+        yield* Effect.flip(
+          harness.call("link_pull_requests", { urls: [makeLink(3).url, makeLink(4).url] }),
+        );
+        expect(invalidated).toEqual([THREAD_ID]);
+        yield* Effect.flip(harness.call("unlink_pull_requests", { states: ["open"] }));
+        expect(invalidated).toEqual([THREAD_ID, THREAD_ID]);
+      }),
+    );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -981,7 +1009,12 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("rechecks a newly linked host and distinguishes unknown support from no CI", () =>
       Effect.gen(function* () {
+        const invalidated: ThreadId[] = [];
         const harness = yield* makeHarness({
+          invalidateForge: (id) =>
+            Effect.sync(() => {
+              invalidated.push(id);
+            }),
           forge: new Map([["codeberg.org", { logs: false, rerun: false }]]),
           pullRequests: {
             detail: () => Effect.succeed({ ...detail, checks: [] }),
@@ -994,6 +1027,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         });
         const result = yield* harness.call("pull_request_read", { number: 1 });
         expect(result.checks.tools).toEqual(["ci_logs"]);
+        expect(invalidated).toEqual([THREAD_ID]);
         const unknown = yield* makeHarness({
           pullRequests: {
             detail: () => Effect.succeed(detail),

@@ -1493,8 +1493,10 @@ const make = Effect.gen(function* () {
       const host = link.host?.toLowerCase();
       if (!host || seen.has(host)) continue;
       seen.add(host);
-      const project = yield* requireProject({ ...link, projectId }).pipe(Effect.option);
-      if (Option.isSome(project)) add(project.value);
+      const project = yield* requireProject({ ...link, projectId }).pipe(
+        Effect.catchTags({ PullRequestUnavailableError: () => Effect.undefined }),
+      );
+      if (project !== undefined) add(project);
     }
     return hosts;
   });

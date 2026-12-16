@@ -1057,9 +1057,9 @@ const make = Effect.gen(function* () {
               url: target.url,
               source: "agent",
             });
+            yield* invalidateForge(thread.id);
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestLinkFailedError))),
         );
-        if (fresh.length > 0) yield* invalidateForge(thread.id);
         const byRepository = (prs: ReadonlyArray<ResolvedTarget>) =>
           [...Map.groupBy(prs, (pr) => `${pr.host}/${pr.repository}`).values()].map((group) => ({
             host: group[0]!.host,
@@ -1136,9 +1136,9 @@ const make = Effect.gen(function* () {
               repository,
               number,
             });
+            yield* invalidateForge(thread.id);
           }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
         );
-        if (matching.length > 0) yield* invalidateForge(thread.id);
         // Numbers grouped by repository and state keep a large batch's result small.
         const groups = Map.groupBy(matching, (pr) => `${pr.host}/${pr.repository}/${pr.state}`);
         return {
