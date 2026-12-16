@@ -386,6 +386,7 @@ describe("Pi MCP tool results", () => {
     async ({ modern, search }) => {
       const tools = [
         "pull_request_read",
+        "pull_request_merge",
         "link_pull_request",
         "unlink_pull_requests",
         "unlink_pull_request",
@@ -410,6 +411,17 @@ describe("Pi MCP tool results", () => {
       await read();
       assert.include(bridge.declaredTools(), logs);
       const saved = [...bridge.getActiveTools()];
+      if (!search) {
+        const merge = "mcp__t3-code__pull_request_merge";
+        assert.include(saved, merge);
+        assert.include(saved, rerun);
+        bridge.restoreActiveTools(saved.filter((name) => name !== merge && name !== rerun));
+        await bridge.handlers.get("session_tree")!({ systemPrompt: "" }, ctx);
+        await bridge.handlers.get("before_agent_start")!({ systemPrompt: "" }, ctx);
+        assert.notInclude(bridge.callableTools(), merge);
+        assert.notInclude(bridge.callableTools(), rerun);
+        assert.include(bridge.declaredTools(), logs);
+      }
       available = ["ci_logs"];
       await bridge.callModelTool("mcp__t3-code__unlink_pull_requests", {});
       assert.notInclude(bridge.callableTools(), rerun);
@@ -431,7 +443,8 @@ describe("Pi MCP tool results", () => {
       assert.include(bridge.declaredTools(), logs);
       bridge.restoreActiveTools(withoutCI);
       await bridge.handlers.get("session_tree")!({ systemPrompt: "" }, ctx);
-      assert.include(bridge.declaredTools(), logs);
+      // The gateway eagerly declares its schemas. Direct tools follow the saved loadout.
+      assert.equal(bridge.declaredTools().includes(logs), search);
       assert.notInclude(bridge.declaredTools(), rerun);
       actions.pop();
       available = [];
