@@ -183,6 +183,7 @@ export interface McpInvocationScope {
    */
   readonly origin?: string | undefined;
   readonly forge?: ForgeCapabilities;
+  readonly refreshForge?: () => Effect.Effect<ForgeCapabilities | undefined>;
   readonly invalidateForge?: (threadId: ThreadId) => Effect.Effect<void>;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;

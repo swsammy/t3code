@@ -984,6 +984,7 @@ it.effect("resolves CI support per linked forge and names the unsupported target
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
+        project({ id: "root", title: "root", workspaceRoot: "/root" }),
         project({
           id: "p3",
           title: "other",
@@ -1016,7 +1017,13 @@ it.effect("resolves CI support per linked forge and names the unsupported target
       repository: "acme/web",
       number: 1,
     };
-    const hosts = yield* service.forgeCapabilities(ref.projectId, [
+    const github = { ...ref, host: "github.com" };
+    const numbered = yield* service.forgeCapabilities("p2" as ProjectId, [github]);
+    assert.isFalse(numbered.has("github.com"));
+    const branch = yield* service.forgeCapabilities("p2" as ProjectId, [github], github);
+    assert.deepStrictEqual(branch.get("github.com"), { logs: true, rerun: true });
+    const hosts = yield* service.forgeCapabilities("root" as ProjectId, [
+      github,
       ref,
       { ...ref, host: "undiscovered.example.test" },
       { ...ref, host: "gitlab.example.test" },

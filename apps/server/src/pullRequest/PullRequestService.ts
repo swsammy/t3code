@@ -282,6 +282,7 @@ export class PullRequestService extends Context.Service<
     readonly forgeCapabilities: (
       projectId: ProjectId,
       links: ReadonlyArray<Omit<PullRequestRef, "projectId">>,
+      branch?: Omit<PullRequestRef, "projectId">,
     ) => Effect.Effect<ForgeCapabilities, PullRequestError>;
     /** The project with its identity resolved and its forge refined. */
     readonly addressedProject: (
@@ -1495,10 +1496,31 @@ const make = Effect.gen(function* () {
   const canonicalRef = <I extends PullRequestRef>(input: I) =>
     resolveCanonicalRef(input).pipe(Effect.map(({ ref }) => ref));
 
+  const rootProject = ({ projects, supported }: WorkspaceProjects, projectId: ProjectId) => {
+    const root = projects.find((project) => project.id === projectId);
+    // One of several tracked repositories is no default for a pull request named by number.
+    const own = supported.find((candidate) => candidate.project === root);
+    if (own === undefined) return root;
+    const identity = own.project.repositoryIdentity;
+    return identity == null || identity.provider === own.kind
+      ? own.project
+      : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
+  };
+
   const forgeCapabilities: PullRequestService["Service"]["forgeCapabilities"] = Effect.fn(
     "PullRequestService.forgeCapabilities",
-  )(function* (projectId, links) {
-    const { supported, unimplemented, pendingHosts } = yield* listWorkspaceProjects({ projectId });
+  )(function* (projectId, links, branch) {
+    const workspace = yield* listWorkspaceProjects({ projectId });
+    const { supported, unimplemented, pendingHosts } = workspace;
+    const identity = rootProject(workspace, projectId)?.repositoryIdentity;
+    const projectHost =
+      identity == null
+        ? undefined
+        : sourceControlDefinitions.changeRequestHost(identity, identity.provider)?.toLowerCase();
+    // Numbered requests stay on the checkout's host. The branch PR is addressed by URL.
+    const branchHost = branch?.host?.toLowerCase();
+    const selectable = (host: string) =>
+      projectHost == null || host === projectHost || host === branchHost;
     const hosts = new Map<string, CheckActions | undefined>();
     const add = ({ host, api }: SupportedProject, alias?: string) => {
       const actions = {
@@ -1509,13 +1531,17 @@ const make = Effect.gen(function* () {
       if (alias !== undefined) hosts.set(alias, actions);
     };
     for (const [host, { kind }] of unimplemented) {
-      if (kind === "unknown" && pendingHosts.has(host)) hosts.set(host.toLowerCase(), undefined);
+      if (kind === "unknown" && pendingHosts.has(host) && selectable(host.toLowerCase()))
+        hosts.set(host.toLowerCase(), undefined);
     }
-    for (const project of supported) add(project);
+    for (const project of supported) {
+      if (selectable(project.host.toLowerCase()) || project.project === workspace.projects[0])
+        add(project);
+    }
     // Azure may need a specific checkout. A missing repository says nothing about the next one.
-    for (const link of links) {
+    for (const link of branch ? [branch, ...links] : links) {
       const host = link.host?.toLowerCase();
-      if (!host || hosts.get(host) !== undefined) continue;
+      if (!host || !selectable(host) || hosts.get(host) !== undefined) continue;
       const project = yield* resolveProject({ ...link, projectId }).pipe(
         Effect.catchTags({
           PullRequestUnavailableError: (error) => {
@@ -1531,16 +1557,7 @@ const make = Effect.gen(function* () {
 
   const addressedProject: PullRequestService["Service"]["addressedProject"] = (projectId) =>
     listWorkspaceProjects({ projectId }).pipe(
-      Effect.map(({ projects, supported }) => {
-        const root = projects.find((project) => project.id === projectId);
-        // One of several tracked repositories is no default for a pull request named by number.
-        const own = supported.find((candidate) => candidate.project === root);
-        if (own === undefined) return root;
-        const identity = own.project.repositoryIdentity;
-        return identity == null || identity.provider === own.kind
-          ? own.project
-          : { ...own.project, repositoryIdentity: { ...identity, provider: own.kind } };
-      }),
+      Effect.map((workspace) => rootProject(workspace, projectId)),
     );
 
   const changes: PullRequestService["Service"]["changes"] = (input) =>

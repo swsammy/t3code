@@ -48,6 +48,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
   legacyThreadPullRequestKey,
+  newlyOpenedBranchPullRequest,
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
@@ -383,17 +384,27 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (Option.isNone(projections)) return undefined;
     const thread = yield* projections.value.getThreadShell(threadId);
     if (!thread) return undefined;
-    const links = [
-      ...visibleThreadPullRequests(threadPullRequestsOf(thread)),
-      ...(thread.branchPullRequest ? [legacyThreadPullRequestKey(thread.branchPullRequest)] : []),
-    ].map(({ host, repository, number }) => ({ host, repository, number }));
-    return { projectId: thread.projectId, links, key: encodeJsonText([thread.projectId, links]) };
+    const links = visibleThreadPullRequests(threadPullRequestsOf(thread)).map(
+      ({ host, repository, number }) => ({ host, repository, number }),
+    );
+    const branch = thread.branchPullRequest ?? newlyOpenedBranchPullRequest(thread);
+    const branchRef = branch ? legacyThreadPullRequestKey(branch) : undefined;
+    return {
+      projectId: thread.projectId,
+      links,
+      branchRef,
+      key: encodeJsonText([thread.projectId, links, branchRef]),
+    };
   });
   const lookupForge = Effect.fnUntraced(function* (threadId: ThreadId) {
     if (Option.isNone(pullRequests)) return undefined;
     const input = yield* forgeInput(threadId);
     if (!input) return undefined;
-    const forge = yield* pullRequests.value.forgeCapabilities(input.projectId, input.links);
+    const forge = yield* pullRequests.value.forgeCapabilities(
+      input.projectId,
+      input.links,
+      input.branchRef,
+    );
     return { key: input.key, forge };
   });
   const forgeOfThread = yield* Cache.makeWith(
@@ -471,18 +482,17 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
-    const forge =
-      limited.thread === undefined || !limited.capabilities.has("pull-requests")
-        ? undefined
-        : yield* readForge(
-            limited.thread.threadId,
-            request.headers[MCP_CI_CATALOG_HEADER] === "1",
-          ).pipe(
+    const threadId = limited.thread?.threadId;
+    const loadForge = (checkLinks: boolean) =>
+      threadId === undefined || !limited.capabilities.has("pull-requests")
+        ? Effect.undefined
+        : readForge(threadId, checkLinks).pipe(
             Effect.forkIn(lookupScope),
             Effect.flatMap(Fiber.join),
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),
             Effect.map(Option.getOrUndefined),
           );
+    const forge = yield* loadForge(request.headers[MCP_CI_CATALOG_HEADER] === "1");
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -496,6 +506,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      refreshForge: () => loadForge(true),
       invalidateForge: (threadId: ThreadId) => Cache.invalidate(forgeOfThread, threadId),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };

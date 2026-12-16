@@ -45,6 +45,7 @@ import {
 } from "../../../pullRequest/pullRequestSyncKey.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
+  newlyOpenedBranchPullRequest,
   normalizeThreadPullRequestKey,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
@@ -744,17 +745,8 @@ const make = Effect.gen(function* () {
     if (project === undefined) {
       return yield* new PullRequestProjectNotFoundError({ repository: input.repository ?? "" });
     }
-    // Status sync sets branchPullRequest later, so a PR this thread just opened counts too,
-    // unless it is another branch's.
     const links = threadPullRequestsOf(thread);
-    const opened =
-      thread.branchPullRequest === null || thread.branchPullRequest === undefined
-        ? links.findLast(
-            (link) =>
-              link.source === "created" &&
-              (link.snapshot === null || link.snapshot.headBranch === thread.branch),
-          )
-        : undefined;
+    const opened = newlyOpenedBranchPullRequest(thread);
     const branchPullRequest = thread.branchPullRequest ?? opened ?? null;
     const branchRepository =
       project.repositoryIdentity == null
@@ -870,18 +862,11 @@ const make = Effect.gen(function* () {
     const checks = checksSummary(detail.checks);
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const host = ref.host?.toLowerCase();
-    let support = host === undefined ? undefined : scope.forge?.get(host);
-    if (host !== undefined && support === undefined) {
-      // A newly linked host may be missing from the minute-old listing. Let the next call see it too.
-      if (scope.thread && scope.forge)
-        yield* scope.invalidateForge?.(scope.thread.threadId) ?? Effect.void;
-      support = yield* pullRequests.forgeCapabilities(ref.projectId, [ref]).pipe(
-        Effect.map((hosts) => hosts.get(host)),
-        Effect.orElseSucceed(() => undefined),
-        Effect.timeoutOption("1 second"),
-        Effect.map(Option.getOrUndefined),
-      );
-    }
+    const forge =
+      host !== undefined && scope.forge && !scope.forge.has(host) && scope.refreshForge
+        ? yield* scope.refreshForge()
+        : scope.forge;
+    const support = host === undefined ? undefined : forge?.get(host);
     const tools: Array<"ci_logs" | "ci_rerun"> = [];
     if (support?.logs) tools.push("ci_logs");
     if (support?.rerun) tools.push("ci_rerun");

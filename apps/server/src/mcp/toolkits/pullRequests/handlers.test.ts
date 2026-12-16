@@ -157,6 +157,7 @@ interface HarnessOptions {
   readonly setWatching?: PullRequestWatchService.PullRequestWatchService["Service"]["setWatching"];
   readonly invalidateForge?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly forge?: PullRequestService.ForgeCapabilities;
+  readonly refreshForge?: () => Effect.Effect<PullRequestService.ForgeCapabilities | undefined>;
   readonly thread?: PullRequestTestThread;
   readonly project?: OrchestrationProjectShell;
   readonly reject?: (command: OrchestrationCommand) => string | null;
@@ -339,6 +340,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, {
         ...invocation(capabilities),
         ...(options.invalidateForge ? { invalidateForge: options.invalidateForge } : {}),
+        ...(options.refreshForge ? { refreshForge: options.refreshForge } : {}),
         ...(options.forge ? { forge: options.forge } : {}),
       }),
       Effect.provide(layerDependencies),
@@ -1033,35 +1035,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("rechecks a newly linked host and distinguishes unknown support from no CI", () =>
       Effect.gen(function* () {
-        const invalidated: ThreadId[] = [];
+        const pullRequests = {
+          detail: () => Effect.succeed({ ...detail, checks: [] }),
+          activity: () => Effect.succeed(activity),
+        };
         const harness = yield* makeHarness({
-          invalidateForge: (id) =>
-            Effect.sync(() => {
-              invalidated.push(id);
-            }),
           forge: new Map([["codeberg.org", { logs: false, rerun: false }]]),
-          pullRequests: {
-            detail: () => Effect.succeed({ ...detail, checks: [] }),
-            activity: () => Effect.succeed(activity),
-            forgeCapabilities: (_, links) => {
-              expect(links[0]?.host).toBe("github.com");
-              return Effect.succeed(new Map([["github.com", { logs: true, rerun: false }]]));
-            },
-          },
+          refreshForge: () =>
+            Effect.succeed(new Map([["github.com", { logs: true, rerun: false }]])),
+          pullRequests,
         });
         const result = yield* harness.call("pull_request_read", { number: 1 });
         expect(result.checks.tools).toEqual(["ci_logs"]);
-        expect(invalidated).toEqual([THREAD_ID]);
         const unknown = yield* makeHarness({
-          pullRequests: {
-            detail: () => Effect.succeed(detail),
-            activity: () => Effect.succeed(activity),
-            forgeCapabilities: () => Effect.succeed(new Map()),
-          },
+          forge: new Map([["github.com", undefined]]),
+          refreshForge: () => Effect.die("unexpected refresh"),
+          invalidateForge: () => Effect.die("unexpected eviction"),
+          pullRequests,
         });
-        expect(
-          (yield* unknown.call("pull_request_read", { number: 1 })).checks.tools,
-        ).toBeUndefined();
+        for (let i = 0; i < 2; i++) {
+          expect(
+            (yield* unknown.call("pull_request_read", { number: 1 })).checks.tools,
+          ).toBeUndefined();
+        }
       }),
     );
 
