@@ -4,6 +4,7 @@ import {
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { MCP_CI_CATALOG_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
@@ -349,11 +350,11 @@ function createMcpClient(endpoint: string, token: string) {
     return next;
   };
 
-  const request = async (method: string, params?: unknown, signal?: AbortSignal) => {
+  const request = async (method: string, params?: unknown, signal?: AbortSignal, ciOnly = false) => {
     const id = nextId++;
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: headers(),
+      headers: ciOnly ? { ...headers(), [${JSON.stringify(MCP_CI_CATALOG_HEADER)}]: "1" } : headers(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       signal,
     });
@@ -393,7 +394,7 @@ function createMcpClient(endpoint: string, token: string) {
       );
       await notify("notifications/initialized", {}, signal).catch(() => undefined);
     },
-    async listTools(signal?: AbortSignal) {
+    async listTools(signal?: AbortSignal, ciOnly = false) {
       const tools: McpTool[] = [];
       let cursor: string | undefined;
       do {
@@ -401,6 +402,7 @@ function createMcpClient(endpoint: string, token: string) {
           "tools/list",
           cursor === undefined ? {} : { cursor },
           signal,
+          ciOnly,
         )) as { tools?: McpTool[]; nextCursor?: string } | undefined;
         tools.push(...(result?.tools ?? []));
         cursor = result?.nextCursor;
@@ -787,7 +789,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   // A PR reports only its own actions. Only the thread catalog can withdraw a tool.
-  const linkChanges = new Set(["watch_pull_request", "link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
+  const linkChanges = new Set(["pull_request_create", "watch_pull_request", "link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
   let refreshId = 0;
   let appliedRefreshId = 0;
   let partial: ReadonlyArray<McpTool> | undefined;
@@ -802,7 +804,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
     const id = ++refreshId;
     const timeout = AbortSignal.timeout(3000);
-    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout);
+    const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout, true);
     if (!latest?.length || id !== refreshId) return;
     const next = latest.filter(isCheckTool);
     const added = partial ? next : next.filter((tool) => !current.some((old) => old.name === tool.name));
@@ -935,7 +937,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", async (event, ctx) => {
-    if (appliedRefreshId !== refreshId) await refreshCheckTools().catch(() => undefined);
+    // A previous list can be provisional, and another client may have changed the links.
+    if (appliedRefreshId !== refreshId || catalog.some((tool) => tool.name === "link_pull_request")) {
+      await refreshCheckTools().catch(() => undefined);
+    }
     reconcileDiscovery(ctx);
     const orchestration = pi.getActiveTools().includes("subagent") ? ORCHESTRATION_INSTRUCTIONS : DELEGATE_ONLY_INSTRUCTIONS;
     const instructions = orchestration + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS + (env(BROWSER_TOOLS_ENV) === "1" ? "\\n\\n" + BROWSER_INSTRUCTIONS : "");

@@ -80,6 +80,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
+  MCP_CI_CATALOG_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
@@ -378,34 +379,57 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
   };
   const lookupScope = yield* Effect.scope;
-  // Every request reads it, and a remote added mid-thread shows the tools within a minute.
+  const forgeInput = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (Option.isNone(projections)) return undefined;
+    const thread = yield* projections.value.getThreadShell(threadId);
+    if (!thread) return undefined;
+    const links = [
+      ...visibleThreadPullRequests(threadPullRequestsOf(thread)),
+      ...(thread.branchPullRequest ? [legacyThreadPullRequestKey(thread.branchPullRequest)] : []),
+    ].map(({ host, repository, number }) => ({ host, repository, number }));
+    return { projectId: thread.projectId, links, key: encodeJsonText([thread.projectId, links]) };
+  });
+  const lookupForge = Effect.fnUntraced(function* (threadId: ThreadId) {
+    if (Option.isNone(pullRequests)) return undefined;
+    const input = yield* forgeInput(threadId);
+    if (!input) return undefined;
+    const forge = yield* pullRequests.value.forgeCapabilities(input.projectId, input.links);
+    return { key: input.key, forge };
+  });
   const forgeOfThread = yield* Cache.makeWith(
-    (threadId: ThreadId): Effect.Effect<PullRequestService.ForgeCapabilities | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
-        ? Effect.undefined
-        : projections.value.getThreadShell(threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
-                ? Effect.undefined
-                : pullRequests.value.forgeCapabilities(thread.projectId, [
-                    ...visibleThreadPullRequests(threadPullRequestsOf(thread)),
-                    ...(thread.branchPullRequest
-                      ? [legacyThreadPullRequestKey(thread.branchPullRequest)]
-                      : []),
-                  ]),
-            ),
-            Effect.orElseSucceed(() => undefined),
-          ),
+    (threadId: ThreadId) =>
+      lookupForge(threadId).pipe(
+        Effect.timeoutOption(Duration.seconds(3)),
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      ),
     {
       capacity: 1_000,
+      // Share inconclusive lookups across a burst of requests without hiding tools.
       timeToLive: (exit) =>
         Exit.isSuccess(exit) &&
         exit.value !== undefined &&
-        !Array.from(exit.value.values()).includes(undefined)
+        !Array.from(exit.value.forge.values()).includes(undefined)
           ? Duration.minutes(1)
-          : Duration.zero,
+          : Duration.seconds(5),
     },
   );
+  const readForge = Effect.fnUntraced(function* (threadId: ThreadId, checkLinks: boolean) {
+    if (checkLinks) {
+      // Automatic links and changes from other clients bypass the MCP mutation handlers.
+      const input = yield* forgeInput(threadId).pipe(
+        Effect.timeout(FORGE_LOOKUP_WAIT),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (input)
+        yield* Cache.invalidateWhen(
+          forgeOfThread,
+          threadId,
+          (cached) => cached !== undefined && cached.key !== input.key,
+        );
+    }
+    return (yield* Cache.get(forgeOfThread, threadId))?.forge;
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -447,9 +471,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
     const forge =
-      limited.thread === undefined
+      limited.thread === undefined || !limited.capabilities.has("pull-requests")
         ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId).pipe(
+        : yield* readForge(
+            limited.thread.threadId,
+            request.headers[MCP_CI_CATALOG_HEADER] === "1",
+          ).pipe(
             Effect.forkIn(lookupScope),
             Effect.flatMap(Fiber.join),
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),
@@ -1935,6 +1962,13 @@ const layerDeferredListing = McpServer.visibility(
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if (
+        headers[MCP_CI_CATALOG_HEADER] === "1" &&
+        target !== "ci_logs" &&
+        target !== "ci_rerun" &&
+        target !== "link_pull_request"
+      )
+        return false;
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (

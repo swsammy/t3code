@@ -1472,7 +1472,7 @@ it.effect(
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         let partialLookups = 0;
         const supportContext = yield* Layer.build(
-          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId) =>
+          makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) =>
             projectId === "project-partial"
               ? Effect.sync(() => {
                   partialLookups++;
@@ -1490,7 +1490,7 @@ it.effect(
                           [
                             "forge.example",
                             {
-                              logs: projectId !== "project-noCi",
+                              logs: projectId !== "project-noCi" || links.length > 0,
                               rerun:
                                 projectId !== "project-noCi" && projectId !== "project-logsOnly",
                             },
@@ -1520,7 +1520,7 @@ it.effect(
         const logsOnly = yield* issueFor("logsOnly", false);
         const noForgeToken = yield* issueFor("noForgeToken", false);
         const serverLayer = McpHttpServer.layerMcpTransport(
-          McpHttpServer.layerPullRequestsToolkit,
+          Layer.mergeAll(McpHttpServer.layerPullRequestsToolkit, McpHttpServer.layerToolSearch),
         ).pipe(
           Layer.provide(Layer.succeedContext(registryContext)),
           Layer.provide(Layer.succeedContext(supportContext)),
@@ -1529,7 +1529,7 @@ it.effect(
           Layer.build,
         );
         const httpClient = yield* HttpClient.HttpClient;
-        const listedTools = (token: string) =>
+        const listedTools = (token: string, ciOnly = false) =>
           Effect.gen(function* () {
             const headers = {
               accept: "application/json, text/event-stream",
@@ -1545,6 +1545,7 @@ it.effect(
             const listed = yield* httpClient.post("/mcp", {
               headers: {
                 ...headers,
+                ...(ciOnly ? { "t3-ci-catalog": "1" } : {}),
                 "mcp-session-id": initialize.headers["mcp-session-id"]!,
                 "mcp-protocol-version": "2025-06-18",
               },
@@ -1586,13 +1587,47 @@ it.effect(
         expect(yield* listedTools(partial)).toEqual(
           expect.arrayContaining(["ci_logs", "ci_rerun"]),
         );
-        expect(partialLookups).toBeGreaterThan(1);
+        expect(partialLookups).toBe(1);
+        yield* TestClock.adjust("5 seconds");
+        yield* listedTools(partial);
+        expect(partialLookups).toBe(2);
         const noCiTools = yield* listedTools(noCi);
         expect(noCiTools).toContain("pull_request_read");
         expect(noCiTools.filter((name) => name.startsWith("ci_"))).toEqual([]);
         expect((yield* listedTools(logsOnly)).filter((name) => name.startsWith("ci_"))).toEqual([
           "ci_logs",
         ]);
+        expect(yield* listedTools(noCi, true)).toEqual(["link_pull_request"]);
+        const tid = ThreadId.make("thread-noCi");
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("external-link"),
+              type: "thread.pull-request-synced",
+              threadId: tid,
+              occurredAt: DateTime.makeUnsafe(100),
+              payload: {
+                ...McpToolAccessTestkit.idleThreadProjection({
+                  ...McpToolAccessTestkit.liveThreadShell(tid),
+                  projectId: ProjectId.make("project-noCi"),
+                }).thread,
+                pullRequests: [
+                  {
+                    host: "github.com",
+                    repository: "owner/repository",
+                    number: 42,
+                    url: "https://github.com/owner/repository/pull/42",
+                    source: "manual",
+                    linkedAt: DateTime.formatIso(DateTime.makeUnsafe(100)),
+                    snapshot: null,
+                    stack: null,
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        expect((yield* listedTools(noCi, true)).sort()).toEqual(["ci_logs", "link_pull_request"]);
         const noForgeTools = yield* listedTools(noForgeToken);
         expect(noForgeTools).toEqual(
           expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
@@ -1609,12 +1644,16 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
   Effect.scoped(
     Effect.gen(function* () {
       const lookupStarted = yield* Deferred.make<void>();
+      const lookupStopped = yield* Deferred.make<void>();
       const registryContext = yield* Layer.build(layerSessionRegistry);
       const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
       // A `gh auth token` stuck on the secret service never hands back an answer in time.
       const supportContext = yield* Layer.build(
         makeLayerPullRequestsSupport("t3-mcp-pr-hung-", () =>
-          Deferred.succeed(lookupStarted, undefined).pipe(Effect.andThen(Effect.never)),
+          Deferred.succeed(lookupStarted, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(lookupStopped, undefined)),
+          ),
         ),
       );
       const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1653,6 +1692,8 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
       yield* TestClock.adjust("1 second");
       const response = yield* Fiber.join(initialize);
       expect(response.status).toBe(200);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Deferred.isDone(lookupStopped)).toBe(true);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

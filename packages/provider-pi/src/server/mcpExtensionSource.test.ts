@@ -287,6 +287,32 @@ describe("Pi MCP tool results", () => {
     );
   });
 
+  it("rechecks provisional actions, automatic links, and PR creation", async () => {
+    const tools = ["link_pull_request", "pull_request_create"];
+    let actions = ["ci_logs", "ci_rerun"];
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => [...tools, ...actions],
+    });
+    const ctx = { ui: { notify: assert.fail } };
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, ctx);
+    const logs = "mcp__t3-code__ci_logs";
+    const rerun = "mcp__t3-code__ci_rerun";
+    assert.include(bridge.callableTools(), logs);
+    actions = [];
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.notInclude(bridge.callableTools(), logs);
+    actions = ["ci_logs"];
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.include(bridge.callableTools(), logs);
+    assert.notInclude(bridge.callableTools(), rerun);
+    actions.push("ci_rerun");
+    await bridge.callModelTool("mcp__t3-code__pull_request_create", {});
+    assert.include(bridge.callableTools(), rerun);
+  });
+
   it("retries a missing catalog after unlink on the next turn and stops once refreshed", async () => {
     let lists = 0;
     const bridge = await loadMcpBridge({
