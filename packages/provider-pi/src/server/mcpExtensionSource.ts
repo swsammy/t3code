@@ -791,6 +791,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (added.length === 0) return;
     registerTools(added);
     catalog = [...catalog, ...added];
+    reconcileDiscovery();
   };
 
   const ensureStarted = () => {
@@ -813,7 +814,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
 
-  const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
+  let eagerSchemas = false;
+  const reconcileDiscovery = (ctx?: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
@@ -824,7 +826,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     // in history or guidance. Eagerly load T3 schemas, including after tree
     // restores, while retaining deferred exposure for Pi's allowlist rules.
     // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx.model?.api === "openai-completions";
+    if (ctx) eagerSchemas = ctx.model?.api === "openai-completions";
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
       ...(eagerSchemas ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),

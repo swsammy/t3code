@@ -189,20 +189,21 @@ describe("Pi MCP tool results", () => {
     let lists = 0;
     const bridge = await loadMcpBridge({
       modern: true,
+      toolSearchAvailable: true,
       activatesOnRegistration: true,
       listTools: () => (++lists === 1 ? ["pull_request_read"] : ["pull_request_read", "ci_logs"]),
       result: { structuredContent: { checks: { tools: ["ci_logs"] } } },
     });
     await bridge.handlers.get("session_start")!(
       { systemPrompt: "" },
-      { ui: { notify: assert.fail } },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
     );
     const logs = "mcp__t3-code__ci_logs";
     assert.notInclude(bridge.callableTools(), logs);
     for (let i = 0; i < 2; i++) {
       await bridge.callModelTool("mcp__t3-code__pull_request_read", { number: 212 });
+      assert.include(bridge.declaredTools(), logs);
     }
-    assert.include(bridge.callableTools(), logs);
     assert.isUndefined((await bridge.callModelTool(logs, { number: 212 })).isError);
     assert.equal(lists, 2);
   });
