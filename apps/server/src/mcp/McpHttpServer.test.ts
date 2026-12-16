@@ -1471,32 +1471,43 @@ it.effect(
         const registryContext = yield* Layer.build(layerSessionRegistry);
         const registry = Context.get(registryContext, McpSessionRegistry.McpSessionRegistry);
         let partialLookups = 0;
+        let slowLookups = 0;
+        const slowStarted = yield* Deferred.make<void>();
         const supportContext = yield* Layer.build(
           makeLayerPullRequestsSupport("t3-mcp-pr-list-", (projectId, links) =>
-            projectId === "project-partial"
-              ? Effect.sync(() => {
-                  partialLookups++;
-                  return new Map([
-                    ["forge.example", { logs: false, rerun: false }],
-                    ["unknown.example", undefined],
-                  ]);
+            projectId === "project-slow"
+              ? Effect.gen(function* () {
+                  slowLookups++;
+                  if (slowLookups === 1) {
+                    yield* Deferred.succeed(slowStarted, undefined);
+                    yield* Effect.sleep("6 seconds");
+                  }
+                  return new Map([["forge.example", { logs: false, rerun: false }]]);
                 })
-              : projectId === "project-unknown"
-                ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
-                : Effect.succeed(
-                    projectId === "project-noForgeToken"
-                      ? new Map<string, { logs: boolean; rerun: boolean }>()
-                      : new Map([
-                          [
-                            "forge.example",
-                            {
-                              logs: projectId !== "project-noCi" || links.length > 0,
-                              rerun:
-                                projectId !== "project-noCi" && projectId !== "project-logsOnly",
-                            },
-                          ],
-                        ]),
-                  ),
+              : projectId === "project-partial"
+                ? Effect.sync(() => {
+                    partialLookups++;
+                    return new Map([
+                      ["forge.example", { logs: false, rerun: false }],
+                      ["unknown.example", undefined],
+                    ]);
+                  })
+                : projectId === "project-unknown"
+                  ? Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }))
+                  : Effect.succeed(
+                      projectId === "project-noForgeToken"
+                        ? new Map<string, { logs: boolean; rerun: boolean }>()
+                        : new Map([
+                            [
+                              "forge.example",
+                              {
+                                logs: projectId !== "project-noCi" || links.length > 0,
+                                rerun:
+                                  projectId !== "project-noCi" && projectId !== "project-logsOnly",
+                              },
+                            ],
+                          ]),
+                    ),
           ),
         );
         const eventSink = Context.get(supportContext, EventSink.EventSinkV2);
@@ -1514,6 +1525,7 @@ it.effect(
           });
         const parentToken = yield* issueFor("parentToken", false);
         const childToken = yield* issueFor("childToken", true);
+        const slow = yield* issueFor("slow", false);
         const partial = yield* issueFor("partial", false);
         const unknown = yield* issueFor("unknown", false);
         const noCi = yield* issueFor("noCi", false);
@@ -1560,6 +1572,12 @@ it.effect(
             return body.result.tools.map((tool) => tool.name);
           });
 
+        const firstList = yield* listedTools(slow, true).pipe(Effect.forkChild);
+        yield* Deferred.await(slowStarted);
+        yield* TestClock.adjust("6 seconds");
+        yield* Fiber.join(firstList);
+        expect(yield* listedTools(slow, true)).toEqual(["link_pull_request"]);
+        expect(slowLookups).toBe(1);
         const parentTools = yield* listedTools(parentToken);
         const childTools = yield* listedTools(childToken);
         expect(parentTools).toEqual(
@@ -1692,7 +1710,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
       yield* TestClock.adjust("1 second");
       const response = yield* Fiber.join(initialize);
       expect(response.status).toBe(200);
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("29 seconds");
       expect(yield* Deferred.isDone(lookupStopped)).toBe(true);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

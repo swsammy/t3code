@@ -399,7 +399,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const forgeOfThread = yield* Cache.makeWith(
     (threadId: ThreadId) =>
       lookupForge(threadId).pipe(
-        Effect.timeoutOption(Duration.seconds(3)),
+        // Sequential forge probes can each take five seconds. Only the request wait is short.
+        Effect.timeoutOption(Duration.seconds(30)),
         Effect.map(Option.getOrUndefined),
         Effect.orElseSucceed(() => undefined),
       ),
