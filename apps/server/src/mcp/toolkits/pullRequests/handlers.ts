@@ -542,6 +542,7 @@ const make = Effect.gen(function* () {
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
       .pipe(
+        Effect.tap(() => (watching ? invalidateForge(threadId) : Effect.void)),
         Effect.map((result) =>
           result.state !== undefined
             ? { ...result, next: alreadyEndedWatchNext(result.state) }

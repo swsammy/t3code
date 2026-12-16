@@ -783,9 +783,10 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   // A PR reports only its own actions. Only the thread catalog can withdraw a tool.
-  const linkChanges = new Set(["link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
+  const linkChanges = new Set(["watch_pull_request", "link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]);
   let refreshId = 0;
   let appliedRefreshId = 0;
+  let partial: ReadonlyArray<McpTool> | undefined;
   const isCheckTool = (tool: McpTool) => tool.name === "ci_logs" || tool.name === "ci_rerun";
   const refreshCheckTools = async (name?: string, result?: JsonValue, signal?: AbortSignal) => {
     const current = catalog.filter(isCheckTool);
@@ -800,12 +801,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     const latest = await client.listTools(signal ? AbortSignal.any([signal, timeout]) : timeout);
     if (!latest?.length || id !== refreshId) return;
     const next = latest.filter(isCheckTool);
-    const added = next.filter((tool) => !current.some((old) => old.name === tool.name));
-    const removed = current.filter((tool) => !next.some((item) => item.name === tool.name));
+    const added = partial ? next : next.filter((tool) => !current.some((old) => old.name === tool.name));
+    const removed = (partial ?? current).filter((tool) => !next.some((item) => item.name === tool.name));
     if (!added.length && !removed.length) {
       appliedRefreshId = id;
       return;
     }
+    // If registration throws midway, repair every affected name on the next refresh.
+    partial = [...removed, ...next];
     // Pi has no unregisterTool. Hidden exposure also removes deferred tools from search.
     if (supportsExposure) registerTools(removed, true);
     registerTools(added);
@@ -818,6 +821,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     catalog = [...catalog.filter((tool) => !isCheckTool(tool)), ...next];
     try {
       reconcileDiscovery(undefined, added);
+      partial = undefined;
       appliedRefreshId = id;
     } catch (error) {
       catalog = previous;

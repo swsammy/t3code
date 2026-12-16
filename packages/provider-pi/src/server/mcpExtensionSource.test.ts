@@ -237,6 +237,30 @@ describe("Pi MCP tool results", () => {
     assert.include(bridge.callableTools(), logs);
   });
 
+  it("repairs a partial registration when the server returns to the original catalog", async () => {
+    let action = "ci_logs";
+    const bridge = await loadMcpBridge({
+      modern: true,
+      activatesOnRegistration: true,
+      listTools: () => ["watch_pull_request", action],
+      allowsTool: (name) => {
+        if (action === "ci_rerun" && name === "mcp__t3-code__ci_rerun")
+          throw new Error("Registration failed");
+        return true;
+      },
+    });
+    const ctx = { ui: { notify: assert.fail } };
+    const event = { systemPrompt: "" };
+    await bridge.handlers.get("session_start")!(event, ctx);
+    action = "ci_rerun";
+    const result = await bridge.callModelTool("mcp__t3-code__watch_pull_request", {});
+    assert.isUndefined(result.isError);
+    assert.notInclude(bridge.callableTools(), "mcp__t3-code__ci_logs");
+    action = "ci_logs";
+    await bridge.handlers.get("before_agent_start")!(event, ctx);
+    assert.include(bridge.callableTools(), "mcp__t3-code__ci_logs");
+  });
+
   it("retries a missing catalog after unlink on the next turn and stops once refreshed", async () => {
     let lists = 0;
     const bridge = await loadMcpBridge({

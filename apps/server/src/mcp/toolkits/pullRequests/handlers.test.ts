@@ -154,6 +154,7 @@ function makeLink(
 }
 
 interface HarnessOptions {
+  readonly setWatching?: PullRequestWatchService.PullRequestWatchService["Service"]["setWatching"];
   readonly invalidateForge?: (threadId: ThreadId) => Effect.Effect<void>;
   readonly forge?: PullRequestService.ForgeCapabilities;
   readonly thread?: PullRequestTestThread;
@@ -210,7 +211,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.succeed(
       PullRequestWatchService.PullRequestWatchService,
       PullRequestWatchService.PullRequestWatchService.of({
-        setWatching: () => Effect.die("unused"),
+        setWatching: options.setWatching ?? (() => Effect.die("unused")),
       }),
     ),
     Layer.succeed(
@@ -359,6 +360,29 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           threadId: THREAD_ID,
         });
         expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    );
+
+    it.effect("invalidates host support when a watch can link a new PR", () =>
+      Effect.gen(function* () {
+        const invalidated: ThreadId[] = [];
+        const target = {
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 123,
+          url: "https://github.com/t3tools/t3code/pull/123",
+        };
+        const harness = yield* makeHarness({
+          invalidateForge: (id) =>
+            Effect.sync(() => {
+              invalidated.push(id);
+            }),
+          setWatching: ({ watching }) =>
+            Effect.succeed({ ...target, watching, wasWatching: !watching }),
+        });
+        yield* harness.call("watch_pull_request", { url: target.url });
+        yield* harness.call("unwatch_pull_request", { url: target.url });
+        expect(invalidated).toEqual([THREAD_ID]);
       }),
     );
 
